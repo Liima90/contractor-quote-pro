@@ -825,13 +825,42 @@ function PrintView({quote,company,autoPrint,onClose}) {
   const c=SVC_COLORS[quote.service];
   const hasCompany = company && company.name.trim();
   const companyAddr = company ? `${company.address||""}${company.city?", "+company.city:""}${company.state?", "+company.state:""}${company.zip?" "+company.zip:""}`.trim() : "";
+  const [sharing,setSharing]=useState(false);
+
+  const smartShare = useCallback(async () => {
+    if(sharing) return;
+    setSharing(true);
+    try {
+      const el = document.getElementById('quote-print-content');
+      if(!el){ window.print(); setSharing(false); return; }
+      const html2canvas = (await import('html2canvas')).default;
+      const canvas = await html2canvas(el,{scale:2,useCORS:true,logging:false,backgroundColor:"#ffffff"});
+      const blob = await new Promise(r=>canvas.toBlob(r,'image/png'));
+      const file = new File([blob],`Quote-${quote.quoteNumber}.png`,{type:'image/png'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        await navigator.share({files:[file],title:`Quote #${quote.quoteNumber}`});
+      } else if(typeof window.print==='function'){
+        window.print();
+      } else {
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a');a.href=url;a.download=file.name;document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+      }
+    } catch(err) {
+      if(err.name!=='AbortError') {
+        try { window.print(); } catch(e) {
+          alert('Could not share. Please take a screenshot instead.');
+        }
+      }
+    }
+    setSharing(false);
+  },[quote.quoteNumber,sharing]);
 
   useEffect(()=>{
     if(autoPrint){
-      const t=setTimeout(()=>window.print(),400);
+      const t=setTimeout(()=>smartShare(),600);
       return ()=>clearTimeout(t);
     }
-  },[autoPrint]);
+  },[autoPrint,smartShare]);
   return (
     <div style={{background:"#fff",padding:20,paddingBottom:40,color:"#111",fontFamily:"Arial,sans-serif"}}>
       <style>{`body { overflow: auto !important; } @media print { .no-print { display: none !important; } img { page-break-inside: avoid; } }`}</style>
@@ -905,7 +934,7 @@ function PrintView({quote,company,autoPrint,onClose}) {
         <div style={{textAlign:"center",fontSize:11,color:"#9CA3AF",marginTop:12}}>{hasCompany ? `Thank you for choosing ${company.name}!` : "Thank you for your business!"} Quote valid until {fmtDate(quote.validUntil)}.</div>
       </div>
       <div className="no-print" style={{maxWidth:600,margin:"20px auto 0",display:"flex",flexDirection:"column",gap:10,paddingBottom:20}}>
-        <button onClick={()=>window.print()} style={{width:"100%",padding:"14px",background:"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",border:"none",borderRadius:12,fontSize:15,fontWeight:700,cursor:"pointer",boxShadow:"0 4px 14px #F9731644"}}><Icon name="share" size={18} color="#fff" style={{display:"inline",verticalAlign:"middle",marginRight:6}}/> Share / Save as PDF</button>
+        <button onClick={smartShare} disabled={sharing} style={{width:"100%",padding:"14px",background:sharing?"#999":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",border:"none",borderRadius:12,fontSize:15,fontWeight:700,cursor:"pointer",boxShadow:"0 4px 14px #F9731644",opacity:sharing?0.7:1}}><Icon name="share" size={18} color="#fff" style={{display:"inline",verticalAlign:"middle",marginRight:6}}/> {sharing?"Preparing...":"Share / Save as PDF"}</button>
       </div>
     </div>
   );
