@@ -821,105 +821,232 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
   );
 }
 
-function PrintView({quote,company,autoPrint,onClose}) {
-  const c=SVC_COLORS[quote.service];
-  const hasCompany = company && company.name.trim();
-  const companyAddr = company ? `${company.address||""}${company.city?", "+company.city:""}${company.state?", "+company.state:""}${company.zip?" "+company.zip:""}`.trim() : "";
-  const [sharing,setSharing]=useState(false);
+// ---- PDF export: real Letter-size pages (8.5x11in) ----
+// Content box is 7.5in wide at 96 CSS px/in = 720px. Usable height per page = 9.75in = 936px.
+const PDF_W = 720;
+const PDF_H = 936;
 
-  const smartShare = useCallback(async () => {
-    if(sharing) return;
-    setSharing(true);
-    try {
-      const el = document.getElementById('quote-print-content');
-      if(!el){ window.print(); setSharing(false); return; }
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(el,{scale:2,useCORS:true,logging:false,backgroundColor:"#ffffff"});
-      const blob = await new Promise(r=>canvas.toBlob(r,'image/png'));
-      const file = new File([blob],`Quote-${quote.quoteNumber}.png`,{type:'image/png'});
-      if(navigator.canShare && navigator.canShare({files:[file]})){
-        await navigator.share({files:[file],title:`Quote #${quote.quoteNumber}`});
-      } else if(typeof window.print==='function'){
-        window.print();
-      } else {
-        const url=URL.createObjectURL(blob);
-        const a=document.createElement('a');a.href=url;a.download=file.name;document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+async function buildQuotePdf(pageEls, fileName) {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  const PT = 0.75, MX = 36, MY = 36; // 1 CSS px = 0.75pt; 0.5in margins
+  const slices = [];
+  for (const el of pageEls) {
+    const canvas = await html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    const ratio = canvas.width / el.offsetWidth;
+    const totalH = el.offsetHeight;
+    const top = el.getBoundingClientRect().top;
+    // Short overflow (e.g. signatures don't quite fit): shrink to one page instead of splitting
+    if (totalH > PDF_H && totalH <= PDF_H * 1.2) { slices.push({ canvas, ratio, start: 0, end: totalH }); continue; }
+    // Safe places to start a new page: right before a row / block
+    const brks = [...el.querySelectorAll("[data-brk]")].map(b => b.getBoundingClientRect().top - top).sort((a, b) => a - b);
+    let start = 0;
+    while (start < totalH - 4) {
+      let end = Math.min(start + PDF_H, totalH);
+      if (end < totalH) {
+        const ok = brks.filter(b => b > start + 120 && b <= end);
+        if (ok.length) end = ok[ok.length - 1];
       }
-    } catch(err) {
-      if(err.name!=='AbortError') {
-        try { window.print(); } catch(e) {
-          alert('Could not share. Please take a screenshot instead.');
-        }
-      }
+      slices.push({ canvas, ratio, start, end });
+      start = end;
     }
-    setSharing(false);
-  },[quote.quoteNumber,sharing]);
+  }
+  const pdf = new jsPDF({ unit: "pt", format: "letter", orientation: "portrait", compress: true });
+  const pageW = pdf.internal.pageSize.getWidth(), pageH = pdf.internal.pageSize.getHeight();
+  slices.forEach((s, i) => {
+    if (i > 0) pdf.addPage();
+    const sy = Math.round(s.start * s.ratio);
+    const sh = Math.min(Math.round((s.end - s.start) * s.ratio), s.canvas.height - sy);
+    const c = document.createElement("canvas");
+    c.width = s.canvas.width; c.height = sh;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(s.canvas, 0, sy, c.width, sh, 0, 0, c.width, sh);
+    const cssH = sh / s.ratio;
+    const fit = Math.min(1, PDF_H / cssH);           // < 1 only for the shrink-to-fit case
+    const w = PDF_W * PT * fit, h = cssH * PT * fit;
+    pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", MX + (PDF_W * PT - w) / 2, MY, w, h);
+    if (slices.length > 1) {
+      pdf.setFontSize(8); pdf.setTextColor(156, 163, 175);
+      pdf.text(`Page ${i + 1} of ${slices.length}`, pageW / 2, pageH - 20, { align: "center" });
+    }
+  });
+  const blob = pdf.output("blob");
+  return { file: new File([blob], fileName, { type: "application/pdf" }), pages: slices.length };
+}
 
+const isStandaloneApp = () => {
+  try { return window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches); } catch (e) { return false; }
+};
+
+// The quote itself (header → totals → signatures). Used on screen and in the PDF.
+function QuoteMain({ quote, company, pdf }) {
+  const c = SVC_COLORS[quote.service];
+  const f = n => pdf ? n + 1 : n; // slightly larger type on paper
+  const hasCompany = company && company.name && company.name.trim();
+  const companyAddr = company ? `${company.address||""}${company.city?", "+company.city:""}${company.state?", "+company.state:""}${company.zip?" "+company.zip:""}`.trim().replace(/^,\s*/,"") : "";
+  return (
+    <div>
+      <div data-brk="" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,borderBottom:`3px solid ${c}`,paddingBottom:12,marginBottom:16}}>
+        <div>
+          <div style={{fontSize:f(18),fontWeight:800}}>{hasCompany ? company.name : "ContractorQuote Pro"}</div>
+          {hasCompany ? <>
+            {company.phone&&<div style={{fontSize:f(11),color:"#666",marginTop:2}}>{company.phone}</div>}
+            {company.email&&<div style={{fontSize:f(11),color:"#666"}}>{company.email}</div>}
+            {companyAddr&&<div style={{fontSize:f(11),color:"#666"}}>{companyAddr}</div>}
+            {company.license&&<div style={{fontSize:f(11),color:"#666"}}>Lic# {company.license}</div>}
+          </> : <div style={{fontSize:f(11),color:"#666"}}>Professional Job Quotes</div>}
+        </div>
+        <div style={{textAlign:"right",flexShrink:0}}>
+          <div style={{fontSize:f(10),fontWeight:700,letterSpacing:"1.5px",color:"#9CA3AF"}}>QUOTE</div>
+          <div style={{fontSize:f(16),fontWeight:700,color:c}}>#{quote.quoteNumber}</div>
+          <div style={{fontSize:f(11),color:"#666"}}>{SVC_NAMES[quote.service]}</div>
+        </div>
+      </div>
+      <div data-brk="" style={{display:"flex",flexWrap:"wrap",gap:"4px 20px",marginBottom:16,fontSize:f(12)}}>
+        <span><strong>Date:</strong> {fmtDate(quote.jobDate)}</span>
+        <span><strong>Valid Until:</strong> {fmtDate(quote.validUntil)}</span>
+      </div>
+      <div data-brk="" style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:14,marginBottom:16}}>
+        <div style={{fontSize:f(10),fontWeight:700,textTransform:"uppercase",letterSpacing:"0.5px",color:"#6B7280",marginBottom:6}}>Bill To</div>
+        <div style={{fontSize:f(15),fontWeight:700}}>{quote.customerName}</div>
+        {quote.customerPhone&&<div style={{fontSize:f(12),color:"#374151",marginTop:2}}>{quote.customerPhone}</div>}
+        {quote.customerEmail&&<div style={{fontSize:f(12),color:"#374151"}}>{quote.customerEmail}</div>}
+        {quote.jobAddress&&<div style={{fontSize:f(12),color:"#374151",marginTop:4}}>{quote.jobAddress}{quote.city?`, ${quote.city}`:""}{quote.state?`, ${quote.state}`:""}</div>}
+      </div>
+      <table style={{width:"100%",borderCollapse:"collapse",fontSize:f(12),marginBottom:16}}>
+        <thead>
+          <tr style={{background:c,color:"#fff"}}>
+            <th style={{padding:"8px 10px",textAlign:"left"}}>Description</th>
+            <th style={{padding:"8px 10px",textAlign:"center"}}>Qty / Unit</th>
+            <th style={{padding:"8px 10px",textAlign:"right"}}>Unit Price</th>
+            <th style={{padding:"8px 10px",textAlign:"right"}}>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {quote.items.map((item,i)=>(
+            <tr key={i} data-brk="" style={{background:i%2===0?"#fff":"#F9FAFB",borderBottom:"1px solid #E5E7EB"}}>
+              <td style={{padding:"8px 10px"}}>{item.label}</td>
+              <td style={{padding:"8px 10px",textAlign:"center",whiteSpace:pdf?"nowrap":"normal"}}>{fmt(item.qty)} {item.unit}</td>
+              <td style={{padding:"8px 10px",textAlign:"right"}}>${fmt(item.up)}</td>
+              <td style={{padding:"8px 10px",textAlign:"right",fontWeight:600}}>${fmt(item.total)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div data-brk="" style={{marginLeft:"auto",maxWidth:pdf?300:240,marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:f(13),color:"#6B7280"}}><span>Subtotal</span><span>${fmt(quote.subtotal)}</span></div>
+        {quote.discountAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:f(13),color:"#16A34A"}}><span>Discount</span><span>-${fmt(quote.discountAmt)}</span></div>}
+        {quote.taxAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:f(13)}}><span>Tax</span><span>${fmt(quote.taxAmt)}</span></div>}
+        <div style={{display:"flex",justifyContent:"space-between",padding:"10px 0",fontSize:f(17),fontWeight:800,borderTop:`2px solid ${c}`,marginTop:6,color:c}}><span>TOTAL</span><span>${fmt(quote.total)}</span></div>
+        <div style={{display:"flex",justifyContent:"space-between",background:"#FFF7ED",border:"1px solid #FED7AA",borderRadius:8,padding:"8px 12px",fontSize:f(13),color:"#C2410C",fontWeight:600}}><span>Deposit Required</span><span>${fmt(quote.deposit)}</span></div>
+      </div>
+      {quote.notes&&<div data-brk="" style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:12,marginBottom:16,fontSize:f(12)}}><strong>Notes:</strong> {quote.notes}</div>}
+      {pdf&&quote.photos&&quote.photos.length>0&&<div data-brk="" style={{fontSize:f(11),color:"#6B7280",marginBottom:12}}>Job photos ({quote.photos.length}) are on the next page.</div>}
+      <div data-brk="" style={{display:"flex",gap:24,borderTop:"1px solid #E5E7EB",paddingTop:20,marginBottom:8,marginTop:pdf?24:0}}>
+        <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:f(11),color:"#6B7280"}}>Customer Signature</div><div style={{fontSize:f(11),color:"#6B7280"}}>Date: _______________</div></div>
+        <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:f(11),color:"#6B7280"}}>Contractor Signature</div><div style={{fontSize:f(11),color:"#6B7280"}}>Date: _______________</div></div>
+      </div>
+      <div data-brk="" style={{textAlign:"center",fontSize:f(11),color:"#9CA3AF",marginTop:12}}>{hasCompany ? `Thank you for choosing ${company.name}!` : "Thank you for your business!"} Quote valid until {fmtDate(quote.validUntil)}.</div>
+    </div>
+  );
+}
+
+// Photos page for the PDF (own header, larger photos, cropped neatly)
+function QuotePhotosPage({ quote, company }) {
+  const c = SVC_COLORS[quote.service];
+  const photos = quote.photos || [];
+  const cols = photos.length === 1 ? 1 : photos.length <= 4 ? 2 : 3;
+  const name = company && company.name && company.name.trim() ? company.name : "ContractorQuote Pro";
+  return (
+    <div>
+      <div data-brk="" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end",borderBottom:`3px solid ${c}`,paddingBottom:10,marginBottom:18}}>
+        <div>
+          <div style={{fontSize:20,fontWeight:800}}>{name}</div>
+          <div style={{fontSize:13,color:"#666",marginTop:2}}>Job Photos · {quote.customerName}</div>
+        </div>
+        <div style={{fontSize:18,fontWeight:700,color:c}}>#{quote.quoteNumber}</div>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:`repeat(${cols},1fr)`,gap:14}}>
+        {photos.map((ph,i)=>(
+          <div key={i} data-brk="">
+            <div style={{width:"100%",paddingTop:"75%",backgroundImage:`url(${ph.data})`,backgroundSize:"cover",backgroundPosition:"center",backgroundRepeat:"no-repeat",borderRadius:8,border:"1px solid #E5E7EB"}}/>
+            <div style={{fontSize:11,color:"#9CA3AF",marginTop:4}}>Photo {i+1}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PrintView({quote,company,autoPrint,onClose}) {
+  const hasPhotos = quote.photos && quote.photos.length > 0;
+  const page1Ref = useRef(null);
+  const page2Ref = useRef(null);
+  const [pdf,setPdf] = useState(null);          // {file, pages}
+  const [pdfState,setPdfState] = useState("preparing"); // preparing | ready | error
+  const fileName = `Quote-${String(quote.quoteNumber||"").replace(/[^A-Za-z0-9-]/g,"-")}.pdf`;
+
+  // Build the PDF as soon as the preview opens, so tapping Share opens the share sheet instantly
   useEffect(()=>{
-    if(autoPrint){
-      const t=setTimeout(()=>smartShare(),600);
+    let cancelled = false;
+    setPdfState("preparing");
+    (async()=>{
+      try {
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const els = [page1Ref.current, hasPhotos ? page2Ref.current : null].filter(Boolean);
+        const result = await buildQuotePdf(els, fileName);
+        if(!cancelled){ setPdf(result); setPdfState("ready"); }
+      } catch(err) {
+        console.error("PDF build failed", err);
+        if(!cancelled) setPdfState("error");
+      }
+    })();
+    return ()=>{ cancelled = true; };
+  },[quote,company]);
+
+  // "Print" from the detail screen: only browsers (not the installed iPhone app) support the print dialog
+  useEffect(()=>{
+    if(autoPrint && !isStandaloneApp()){
+      const t=setTimeout(()=>{ try{ window.print(); }catch(e){} },500);
       return ()=>clearTimeout(t);
     }
-  },[autoPrint,smartShare]);
+  },[autoPrint]);
+
+  const downloadPdf = file => {
+    const url=URL.createObjectURL(file);
+    const a=document.createElement("a"); a.href=url; a.download=file.name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+  };
+
+  const sharePdf = async () => {
+    if(pdfState==="preparing") return;
+    if(pdfState==="error" || !pdf){ try{ window.print(); }catch(e){} return; }
+    try {
+      if(navigator.canShare && navigator.canShare({files:[pdf.file]})){
+        await navigator.share({files:[pdf.file], title:`Quote #${quote.quoteNumber}`});
+        return;
+      }
+    } catch(err) {
+      if(err && err.name==="AbortError") return; // user closed the share sheet
+    }
+    downloadPdf(pdf.file);
+  };
+
+  const busy = pdfState==="preparing";
+  const label = busy ? "Preparing PDF..." : pdfState==="error" ? "Print / Save as PDF" : "Share / Save as PDF";
+
   return (
     <div style={{background:"#fff",padding:20,paddingBottom:40,color:"#111",fontFamily:"Arial,sans-serif"}}>
       <style>{`body { overflow: auto !important; } @media print { .no-print { display: none !important; } img { page-break-inside: avoid; } }`}</style>
       <button className="no-print" onClick={onClose} style={{background:"#F97316",color:"#fff",border:"none",padding:"8px 16px",borderRadius:8,cursor:"pointer",marginBottom:16,fontWeight:700,fontSize:13}}>✕ Close Preview</button>
+
+      {/* On-screen preview */}
       <div id="quote-print-content" style={{maxWidth:600,margin:"0 auto"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",borderBottom:`3px solid ${c}`,paddingBottom:12,marginBottom:16}}>
-          <div>
-            <div style={{fontSize:18,fontWeight:800}}>{hasCompany ? company.name : "ContractorQuote Pro"}</div>
-            {hasCompany ? <>
-              {company.phone&&<div style={{fontSize:11,color:"#666",marginTop:2}}>{company.phone}</div>}
-              {company.email&&<div style={{fontSize:11,color:"#666"}}>{company.email}</div>}
-              {companyAddr&&<div style={{fontSize:11,color:"#666"}}>{companyAddr}</div>}
-              {company.license&&<div style={{fontSize:11,color:"#666"}}>Lic# {company.license}</div>}
-            </> : <div style={{fontSize:11,color:"#666"}}>Professional Job Quotes</div>}
-          </div>
-          <div style={{textAlign:"right"}}><div style={{fontSize:16,fontWeight:700,color:c}}>#{quote.quoteNumber}</div><div style={{fontSize:11,color:"#666"}}>{SVC_NAMES[quote.service]}</div></div>
-        </div>
-        <div style={{display:"flex",gap:20,marginBottom:16,fontSize:12}}>
-          <span><strong>Date:</strong> {fmtDate(quote.jobDate)}</span>
-          <span><strong>Valid Until:</strong> {fmtDate(quote.validUntil)}</span>
-        </div>
-        <div style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:14,marginBottom:16}}>
-          <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.5px",color:"#6B7280",marginBottom:6}}>Bill To</div>
-          <div style={{fontSize:15,fontWeight:700}}>{quote.customerName}</div>
-          {quote.customerPhone&&<div style={{fontSize:12,color:"#374151",marginTop:2}}>{quote.customerPhone}</div>}
-          {quote.customerEmail&&<div style={{fontSize:12,color:"#374151"}}>{quote.customerEmail}</div>}
-          {quote.jobAddress&&<div style={{fontSize:12,color:"#374151",marginTop:4}}>{quote.jobAddress}{quote.city?`, ${quote.city}`:""}{quote.state?`, ${quote.state}`:""}</div>}
-        </div>
-        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,marginBottom:16}}>
-          <thead>
-            <tr style={{background:c,color:"#fff"}}>
-              <th style={{padding:"8px 10px",textAlign:"left"}}>Description</th>
-              <th style={{padding:"8px 10px",textAlign:"center"}}>Qty / Unit</th>
-              <th style={{padding:"8px 10px",textAlign:"right"}}>Unit Price</th>
-              <th style={{padding:"8px 10px",textAlign:"right"}}>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {quote.items.map((item,i)=>(
-              <tr key={i} style={{background:i%2===0?"#fff":"#F9FAFB",borderBottom:"1px solid #E5E7EB"}}>
-                <td style={{padding:"8px 10px"}}>{item.label}</td>
-                <td style={{padding:"8px 10px",textAlign:"center"}}>{fmt(item.qty)} {item.unit}</td>
-                <td style={{padding:"8px 10px",textAlign:"right"}}>${fmt(item.up)}</td>
-                <td style={{padding:"8px 10px",textAlign:"right",fontWeight:600}}>${fmt(item.total)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div style={{marginLeft:"auto",maxWidth:240,marginBottom:16}}>
-          <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:13,color:"#6B7280"}}><span>Subtotal</span><span>${fmt(quote.subtotal)}</span></div>
-          {quote.discountAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:13,color:"#16A34A"}}><span>Discount</span><span>-${fmt(quote.discountAmt)}</span></div>}
-          {quote.taxAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:13}}><span>Tax</span><span>${fmt(quote.taxAmt)}</span></div>}
-          <div style={{display:"flex",justifyContent:"space-between",padding:"10px 0",fontSize:17,fontWeight:800,borderTop:`2px solid ${c}`,marginTop:6,color:c}}><span>TOTAL</span><span>${fmt(quote.total)}</span></div>
-          <div style={{display:"flex",justifyContent:"space-between",background:"#FFF7ED",border:"1px solid #FED7AA",borderRadius:8,padding:"8px 12px",fontSize:13,color:"#C2410C",fontWeight:600}}><span>Deposit Required</span><span>${fmt(quote.deposit)}</span></div>
-        </div>
-        {quote.notes&&<div style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:12,marginBottom:16,fontSize:12}}><strong>Notes:</strong> {quote.notes}</div>}
-        {quote.photos&&quote.photos.length>0&&(
-          <div style={{marginBottom:16,pageBreakBefore:"always"}}>
-            <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.5px",color:"#6B7280",marginBottom:8}}>Job Photos</div>
+        <QuoteMain quote={quote} company={company}/>
+        {hasPhotos&&(
+          <div style={{marginTop:20,pageBreakBefore:"always"}}>
+            <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.5px",color:"#6B7280",marginBottom:8,borderTop:"1px dashed #D1D5DB",paddingTop:14}}>Job Photos <span style={{fontWeight:400,textTransform:"none",letterSpacing:0}}>· page 2 of the PDF</span></div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
               {quote.photos.map((ph,i)=>(
                 <img key={i} src={ph.data} alt={`Job photo ${i+1}`} style={{width:"100%",borderRadius:6,border:"1px solid #E5E7EB",aspectRatio:"1",objectFit:"cover"}}/>
@@ -927,14 +1054,23 @@ function PrintView({quote,company,autoPrint,onClose}) {
             </div>
           </div>
         )}
-        <div style={{display:"flex",gap:24,borderTop:"1px solid #E5E7EB",paddingTop:20,marginBottom:8}}>
-          <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:11,color:"#6B7280"}}>Customer Signature</div><div style={{fontSize:11,color:"#6B7280"}}>Date: _______________</div></div>
-          <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:11,color:"#6B7280"}}>Contractor Signature</div><div style={{fontSize:11,color:"#6B7280"}}>Date: _______________</div></div>
-        </div>
-        <div style={{textAlign:"center",fontSize:11,color:"#9CA3AF",marginTop:12}}>{hasCompany ? `Thank you for choosing ${company.name}!` : "Thank you for your business!"} Quote valid until {fmtDate(quote.validUntil)}.</div>
       </div>
-      <div className="no-print" style={{maxWidth:600,margin:"20px auto 0",display:"flex",flexDirection:"column",gap:10,paddingBottom:20}}>
-        <button onClick={smartShare} disabled={sharing} style={{width:"100%",padding:"14px",background:sharing?"#999":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",border:"none",borderRadius:12,fontSize:15,fontWeight:700,cursor:"pointer",boxShadow:"0 4px 14px #F9731644",opacity:sharing?0.7:1}}><Icon name="share" size={18} color="#fff" style={{display:"inline",verticalAlign:"middle",marginRight:6}}/> {sharing?"Preparing...":"Share / Save as PDF"}</button>
+
+      <div className="no-print" style={{maxWidth:600,margin:"20px auto 0",display:"flex",flexDirection:"column",gap:8,paddingBottom:20}}>
+        <button onClick={sharePdf} disabled={busy} style={{width:"100%",padding:"14px",background:busy?"#9CA3AF":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",border:"none",borderRadius:12,fontSize:15,fontWeight:700,cursor:busy?"default":"pointer",boxShadow:busy?"none":"0 4px 14px #F9731644"}}><Icon name="share" size={18} color="#fff" style={{display:"inline",verticalAlign:"middle",marginRight:6}}/> {label}</button>
+        {pdfState==="ready"&&pdf&&<div style={{textAlign:"center",fontSize:11,color:"#9CA3AF"}}>PDF ready · {pdf.pages} {pdf.pages===1?"page":"pages"} · Letter size</div>}
+      </div>
+
+      {/* Hidden Letter-size pages used to build the PDF */}
+      <div className="no-print" aria-hidden="true" style={{position:"fixed",left:-10000,top:0,width:PDF_W,pointerEvents:"none"}}>
+        <div ref={page1Ref} style={{width:PDF_W,background:"#fff",color:"#111",fontFamily:"Arial,sans-serif"}}>
+          <QuoteMain quote={quote} company={company} pdf/>
+        </div>
+        {hasPhotos&&(
+          <div ref={page2Ref} style={{width:PDF_W,background:"#fff",color:"#111",fontFamily:"Arial,sans-serif",marginTop:40}}>
+            <QuotePhotosPage quote={quote} company={company}/>
+          </div>
+        )}
       </div>
     </div>
   );
