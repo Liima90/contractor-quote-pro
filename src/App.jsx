@@ -213,7 +213,8 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
   const [stairs,setStairs]=useState(efd.stairs||"0"); const [repairs,setRepairs]=useState(efd.repairs||"0"); const [furniture,setFurniture]=useState(efd.furniture||false);
   const [moldingLf,setMoldingLf]=useState(efd.moldingLf||"0");
   const [handrailLf,setHandrailLf]=useState(efd.handrailLf||"0");
-  const [carpetSf,setCarpetSf]=useState(efd.carpetSf||"0");
+  const [carpetOn,setCarpetOn]=useState(efd.carpetOn!==undefined?efd.carpetOn:(parseFloat(efd.carpetSf)||0)>0);
+  const [carpetSf,setCarpetSf]=useState(efd.carpetSf&&efd.carpetSf!=="0"?efd.carpetSf:"");
   // installing
   const [instSqft,setInstSqft]=useState(efd.instSqft||""); const [removeFloor,setRemoveFloor]=useState(efd.removeFloor||false); const [remSqft,setRemSqft]=useState(efd.remSqft||"");
   const [subfloor,setSubfloor]=useState(efd.subfloor||"none"); const [moisture,setMoisture]=useState(efd.moisture||false);
@@ -261,7 +262,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     const items=[]; const tv=parseFloat(travelOvr)||p.travel_fee;
     if(service==="sanding"){
       const sf=parseFloat(sqft)||0;
-      const cp=parseFloat(carpetSf)||0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
+      const cp=carpetOn?(parseFloat(carpetSf)||parseFloat(sqft)||sf):0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
       if(sf>0) items.push({label:"Floor Sanding",qty:sf,unit:"sqft",up:p.sanding_rate,total:sf*p.sanding_rate});
       if(stain&&sf>0) items.push({label:"Stain Application",qty:sf,unit:"sqft",up:p.stain_rate,total:sf*p.stain_rate});
       const ec=parseInt(xCoats)||0;
@@ -289,7 +290,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     }
     if(service==="combo"){
       const sf=parseFloat(instSqft)||0;
-      const cp=parseFloat(carpetSf)||0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
+      const cp=carpetOn?(parseFloat(carpetSf)||parseFloat(sqft)||sf):0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
       const pm=pattern==="diagonal"?p.diagonal_multiplier:pattern==="herringbone"?p.herringbone_multiplier:1;
       // Installing items
       if(sf>0) items.push({label:"Floor Installation",qty:sf,unit:"sqft",up:p.install_rate*pm,total:sf*p.install_rate*pm});
@@ -337,7 +338,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     const taxAmt=applyTax?(sub-da)*(p.tax_pct/100):0;
     const total=sub-da+taxAmt;
     return {items,sub,da,taxAmt,total,deposit:total*(p.deposit_pct/100)};
-  },[service,p,sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr]);
+  },[service,p,sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr]);
 
   const doSave = () => {
     const e={};
@@ -348,7 +349,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     if(service==="combo"&&!instSqft)e.sqft="Required";
     if(service==="painting"&&!wallSqft)e.sqft="Required";
     setErrs(e); if(Object.keys(e).length) return;
-    const _formData={sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
+    const _formData={sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
     if(editQuote){
       // Editing existing quote — keep id, quoteNumber, status, createdAt
       onSave({...editQuote,customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,_formData});
@@ -389,7 +390,8 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
       <div style={{...card,borderColor:ac+"44"}}>
         {service==="sanding"&&<>
           <Field label="Total Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={sqft} onChange={e=>setSqft(e.target.value)} placeholder="e.g. 800"/></Field>
-          <Field label="Carpet Removal (Sq. Ft.)"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="0"/></Field>
+          <Toggle label="Remove Carpet?" value={carpetOn} onChange={setCarpetOn}/>
+          {carpetOn&&<Field label="Carpet Sq Ft"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="Same as total sq ft"/></Field>}
           <Toggle label="Include Stain?" value={stain} onChange={setStain}/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:8}}>
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
@@ -437,7 +439,8 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
           <div style={{height:1,background:"#21262D",margin:"16px 0"}}/>
           <div style={{fontSize:11,fontWeight:700,color:"#D97706",letterSpacing:"0.5px",marginBottom:8}}><Icon name="wood" size={14} color="#D97706" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> SANDING</div>
           <Field label="Sanding Sq Ft"><input style={inp} type="number" inputMode="decimal" value={sqft} onChange={e=>setSqft(e.target.value)} placeholder="Same as install if empty"/></Field>
-          <Field label="Carpet Removal (Sq. Ft.)"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="0"/></Field>
+          <Toggle label="Remove Carpet?" value={carpetOn} onChange={setCarpetOn}/>
+          {carpetOn&&<Field label="Carpet Sq Ft"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="Same as sanding sq ft"/></Field>}
           <Toggle label="Include Stain?" value={stain} onChange={setStain}/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:8}}>
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
