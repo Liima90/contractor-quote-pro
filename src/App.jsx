@@ -29,9 +29,9 @@ function Icon({name,size=20,color="currentColor",style={}}) {
 }
 
 const DEFAULT_PRICING = {
-  sanding: { sanding_rate: 2.50, stain_rate: 0.75, extra_coat_rate: 0.50, stairs_rate: 45, board_repair_rate: 25, furniture_moving_fee: 150, molding_rate: 2.50, handrail_rate: 10, travel_fee: 75, minimum_job_fee: 350, deposit_pct: 50, tax_pct: 0 },
+  sanding: { sanding_rate: 2.50, stain_rate: 0.75, extra_coat_rate: 0.50, stairs_rate: 45, board_repair_rate: 25, furniture_moving_fee: 150, molding_rate: 2.50, handrail_rate: 10, carpet_removal_rate: 0.75, travel_fee: 75, minimum_job_fee: 350, deposit_pct: 50, tax_pct: 0 },
   installing: { install_rate: 3.50, removal_rate: 1.25, subfloor_light_rate: 0.75, subfloor_heavy_rate: 1.50, moisture_barrier_rate: 0.45, trim_rate: 2.50, transition_strip_rate: 35, stairs_install_rate: 65, diagonal_multiplier: 1.10, herringbone_multiplier: 1.20, travel_fee: 75, minimum_job_fee: 500, deposit_pct: 50, tax_pct: 0 },
-  combo: { install_rate: 3.50, removal_rate: 1.25, subfloor_light_rate: 0.75, subfloor_heavy_rate: 1.50, moisture_barrier_rate: 0.45, trim_rate: 2.50, transition_strip_rate: 35, stairs_install_rate: 65, diagonal_multiplier: 1.10, herringbone_multiplier: 1.20, sanding_rate: 2.50, stain_rate: 0.75, extra_coat_rate: 0.50, stairs_sand_rate: 45, board_repair_rate: 25, furniture_moving_fee: 150, molding_rate: 2.50, handrail_rate: 10, travel_fee: 75, minimum_job_fee: 650, deposit_pct: 50, tax_pct: 0 },
+  combo: { install_rate: 3.50, removal_rate: 1.25, subfloor_light_rate: 0.75, subfloor_heavy_rate: 1.50, moisture_barrier_rate: 0.45, trim_rate: 2.50, transition_strip_rate: 35, stairs_install_rate: 65, diagonal_multiplier: 1.10, herringbone_multiplier: 1.20, sanding_rate: 2.50, stain_rate: 0.75, extra_coat_rate: 0.50, stairs_sand_rate: 45, board_repair_rate: 25, furniture_moving_fee: 150, molding_rate: 2.50, handrail_rate: 10, carpet_removal_rate: 0.75, travel_fee: 75, minimum_job_fee: 650, deposit_pct: 50, tax_pct: 0 },
   painting: { wall_rate: 1.50, ceiling_rate: 1.25, trim_rate: 2.00, door_rate: 85, window_rate: 65, primer_rate: 0.45, minor_patch_rate: 35, major_patch_rate: 85, extra_coat_rate: 0.35, travel_fee: 75, minimum_job_fee: 300, deposit_pct: 50, tax_pct: 0 },
 };
 const SVC_IMAGES = {
@@ -213,6 +213,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
   const [stairs,setStairs]=useState(efd.stairs||"0"); const [repairs,setRepairs]=useState(efd.repairs||"0"); const [furniture,setFurniture]=useState(efd.furniture||false);
   const [moldingLf,setMoldingLf]=useState(efd.moldingLf||"0");
   const [handrailLf,setHandrailLf]=useState(efd.handrailLf||"0");
+  const [carpetSf,setCarpetSf]=useState(efd.carpetSf||"0");
   // installing
   const [instSqft,setInstSqft]=useState(efd.instSqft||""); const [removeFloor,setRemoveFloor]=useState(efd.removeFloor||false); const [remSqft,setRemSqft]=useState(efd.remSqft||"");
   const [subfloor,setSubfloor]=useState(efd.subfloor||"none"); const [moisture,setMoisture]=useState(efd.moisture||false);
@@ -260,6 +261,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     const items=[]; const tv=parseFloat(travelOvr)||p.travel_fee;
     if(service==="sanding"){
       const sf=parseFloat(sqft)||0;
+      const cp=parseFloat(carpetSf)||0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
       if(sf>0) items.push({label:"Floor Sanding",qty:sf,unit:"sqft",up:p.sanding_rate,total:sf*p.sanding_rate});
       if(stain&&sf>0) items.push({label:"Stain Application",qty:sf,unit:"sqft",up:p.stain_rate,total:sf*p.stain_rate});
       const ec=parseInt(xCoats)||0;
@@ -287,6 +289,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     }
     if(service==="combo"){
       const sf=parseFloat(instSqft)||0;
+      const cp=parseFloat(carpetSf)||0; if(cp>0) items.push({label:"Carpet Removal",qty:cp,unit:"sqft",up:p.carpet_removal_rate,total:cp*p.carpet_removal_rate});
       const pm=pattern==="diagonal"?p.diagonal_multiplier:pattern==="herringbone"?p.herringbone_multiplier:1;
       // Installing items
       if(sf>0) items.push({label:"Floor Installation",qty:sf,unit:"sqft",up:p.install_rate*pm,total:sf*p.install_rate*pm});
@@ -334,7 +337,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     const taxAmt=applyTax?(sub-da)*(p.tax_pct/100):0;
     const total=sub-da+taxAmt;
     return {items,sub,da,taxAmt,total,deposit:total*(p.deposit_pct/100)};
-  },[service,p,sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr]);
+  },[service,p,sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr]);
 
   const doSave = () => {
     const e={};
@@ -345,7 +348,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     if(service==="combo"&&!instSqft)e.sqft="Required";
     if(service==="painting"&&!wallSqft)e.sqft="Required";
     setErrs(e); if(Object.keys(e).length) return;
-    const _formData={sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
+    const _formData={sqft,stain,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
     if(editQuote){
       // Editing existing quote — keep id, quoteNumber, status, createdAt
       onSave({...editQuote,customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,_formData});
@@ -386,6 +389,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
       <div style={{...card,borderColor:ac+"44"}}>
         {service==="sanding"&&<>
           <Field label="Total Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={sqft} onChange={e=>setSqft(e.target.value)} placeholder="e.g. 800"/></Field>
+          <Field label="Carpet Removal (Sq. Ft.)"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="0"/></Field>
           <Toggle label="Include Stain?" value={stain} onChange={setStain}/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:8}}>
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
@@ -433,6 +437,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
           <div style={{height:1,background:"#21262D",margin:"16px 0"}}/>
           <div style={{fontSize:11,fontWeight:700,color:"#D97706",letterSpacing:"0.5px",marginBottom:8}}><Icon name="wood" size={14} color="#D97706" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> SANDING</div>
           <Field label="Sanding Sq Ft"><input style={inp} type="number" inputMode="decimal" value={sqft} onChange={e=>setSqft(e.target.value)} placeholder="Same as install if empty"/></Field>
+          <Field label="Carpet Removal (Sq. Ft.)"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="0"/></Field>
           <Toggle label="Include Stain?" value={stain} onChange={setStain}/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:8}}>
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
@@ -1091,9 +1096,9 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
   const inp={width:"80px",padding:"8px 10px",background:"#0D1117",border:"1px solid #30363D",borderRadius:8,color:"#E6EDF3",fontSize:13,outline:"none",textAlign:"right"};
   const inpFull={width:"100%",padding:"11px 12px",background:"#0D1117",border:"1px solid #30363D",borderRadius:10,color:"#E6EDF3",fontSize:14,outline:"none",boxSizing:"border-box"};
   const FIELDS={
-    sanding:[["sanding_rate","Sanding Rate","$/sqft"],["stain_rate","Stain Rate","$/sqft"],["extra_coat_rate","Extra Coat","$/sqft"],["stairs_rate","Stairs","$/stair"],["board_repair_rate","Board Repair","$/board"],["furniture_moving_fee","Furniture Moving","$ flat"],["molding_rate","Molding","$/lin ft"],["handrail_rate","Handrail","$/lin ft"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
+    sanding:[["sanding_rate","Sanding Rate","$/sqft"],["stain_rate","Stain Rate","$/sqft"],["extra_coat_rate","Extra Coat","$/sqft"],["stairs_rate","Stairs","$/stair"],["board_repair_rate","Board Repair","$/board"],["furniture_moving_fee","Furniture Moving","$ flat"],["molding_rate","Molding","$/lin ft"],["handrail_rate","Handrail","$/lin ft"],["carpet_removal_rate","Carpet Removal","$/sqft"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
     installing:[["install_rate","Install Rate","$/sqft"],["removal_rate","Removal","$/sqft"],["subfloor_light_rate","Subfloor Light","$/sqft"],["subfloor_heavy_rate","Subfloor Heavy","$/sqft"],["moisture_barrier_rate","Moisture Barrier","$/sqft"],["trim_rate","Trim","$/lin ft"],["transition_strip_rate","Transition Strip","$/each"],["stairs_install_rate","Stair Install","$/stair"],["diagonal_multiplier","Diagonal Mult","×"],["herringbone_multiplier","Herringbone Mult","×"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
-    combo:[["install_rate","Install Rate","$/sqft"],["sanding_rate","Sanding Rate","$/sqft"],["removal_rate","Removal","$/sqft"],["stain_rate","Stain Rate","$/sqft"],["extra_coat_rate","Extra Coat","$/sqft"],["subfloor_light_rate","Subfloor Light","$/sqft"],["subfloor_heavy_rate","Subfloor Heavy","$/sqft"],["moisture_barrier_rate","Moisture Barrier","$/sqft"],["trim_rate","Trim","$/lin ft"],["transition_strip_rate","Transition Strip","$/each"],["stairs_install_rate","Stair Install","$/stair"],["stairs_sand_rate","Stair Sand","$/stair"],["diagonal_multiplier","Diagonal Mult","×"],["herringbone_multiplier","Herringbone Mult","×"],["board_repair_rate","Board Repair","$/board"],["furniture_moving_fee","Furniture Moving","$ flat"],["molding_rate","Molding","$/lin ft"],["handrail_rate","Handrail","$/lin ft"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
+    combo:[["install_rate","Install Rate","$/sqft"],["sanding_rate","Sanding Rate","$/sqft"],["removal_rate","Removal","$/sqft"],["stain_rate","Stain Rate","$/sqft"],["extra_coat_rate","Extra Coat","$/sqft"],["subfloor_light_rate","Subfloor Light","$/sqft"],["subfloor_heavy_rate","Subfloor Heavy","$/sqft"],["moisture_barrier_rate","Moisture Barrier","$/sqft"],["trim_rate","Trim","$/lin ft"],["transition_strip_rate","Transition Strip","$/each"],["stairs_install_rate","Stair Install","$/stair"],["stairs_sand_rate","Stair Sand","$/stair"],["diagonal_multiplier","Diagonal Mult","×"],["herringbone_multiplier","Herringbone Mult","×"],["board_repair_rate","Board Repair","$/board"],["furniture_moving_fee","Furniture Moving","$ flat"],["molding_rate","Molding","$/lin ft"],["handrail_rate","Handrail","$/lin ft"],["carpet_removal_rate","Carpet Removal","$/sqft"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
     painting:[["wall_rate","Wall Rate","$/sqft"],["ceiling_rate","Ceiling","$/sqft"],["trim_rate","Trim","$/lin ft"],["door_rate","Door","$/door"],["window_rate","Window","$/window"],["primer_rate","Primer","$/sqft"],["minor_patch_rate","Minor Patch","$/patch"],["major_patch_rate","Major Patch","$/patch"],["extra_coat_rate","Extra Coat","$/sqft"],["travel_fee","Travel Fee","$ flat"],["minimum_job_fee","Minimum Job","$"],["deposit_pct","Deposit","%"],["tax_pct","Tax","%"]],
   };
   return (
