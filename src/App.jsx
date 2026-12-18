@@ -231,6 +231,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
   const [minPatch,setMinPatch]=useState(efd.minPatch||"0"); const [majPatch,setMajPatch]=useState(efd.majPatch||"0");
   // photos
   const [photos,setPhotos]=useState(eq.photos||[]);
+  const [sharePhotos,setSharePhotos]=useState(eq.sharePhotos!==undefined?eq.sharePhotos:!!(eq.id&&eq.photos&&eq.photos.length));
   const compressImage = (file, cb) => {
     const img = new Image();
     img.onload = () => {
@@ -353,10 +354,10 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
     const _formData={sqft,stain,stainSf,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
     if(editQuote){
       // Editing existing quote — keep id, quoteNumber, status, createdAt
-      onSave({...editQuote,customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,_formData});
+      onSave({...editQuote,customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,sharePhotos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,_formData});
     } else {
       const yr=new Date().getFullYear(); const cnt=quotes.filter(q=>q.service===service).length+1;
-      onSave({id:Date.now().toString(),quoteNumber:`${SVC_PREFIXES[service]}-${yr}-${String(cnt).padStart(4,"0")}`,service,status:"draft",customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,createdAt:new Date().toISOString(),_formData});
+      onSave({id:Date.now().toString(),quoteNumber:`${SVC_PREFIXES[service]}-${yr}-${String(cnt).padStart(4,"0")}`,service,status:"draft",customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,sharePhotos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,createdAt:new Date().toISOString(),_formData});
     }
   };
 
@@ -496,6 +497,10 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
           {photos.length===0?"Add Photos":photos.length>=10?"Maximum 10 photos":`Add More (${photos.length}/10)`}
           <input type="file" accept="image/*" multiple onChange={addPhotos} disabled={photos.length>=10} style={{display:"none"}}/>
         </label>
+        {photos.length>0&&<div style={{marginTop:6}}>
+          <Toggle label="Share photos with customer?" value={sharePhotos} onChange={setSharePhotos}/>
+          <div style={{fontSize:11,color:"#7D8590",marginTop:6}}>{sharePhotos?"Photos will be on page 2 of the customer's PDF.":"Photos stay private — only you see them in the app."}</div>
+        </div>}
       </div>
 
       <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}>ADJUSTMENTS</div>
@@ -758,6 +763,10 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
       {quote.photos&&quote.photos.length>0&&(
         <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
           <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:10}}><Icon name="camera" size={12} color="#6B7280" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> Job Photos ({quote.photos.length})</div>
+          <div style={{marginTop:-6,marginBottom:10}}>
+            <Toggle label="Share photos with customer?" value={quote.sharePhotos!==false} onChange={v=>onUpdateQuote({...quote,sharePhotos:v})}/>
+            <div style={{fontSize:11,color:"#7D8590",marginTop:6}}>{quote.sharePhotos!==false?"Included on page 2 of the customer's PDF.":"Private — not included in the customer's PDF."}</div>
+          </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
             {quote.photos.map((ph,i)=>(
               <img key={i} src={ph.data} alt="" onClick={()=>setViewPhoto(i)} style={{width:"100%",borderRadius:8,aspectRatio:"1",objectFit:"cover",border:"1px solid #21262D",cursor:"pointer"}}/>
@@ -959,7 +968,7 @@ function QuoteMain({ quote, company, pdf }) {
         <div style={{display:"flex",justifyContent:"space-between",background:"#FFF7ED",border:"1px solid #FED7AA",borderRadius:8,padding:"8px 12px",fontSize:f(13),color:"#C2410C",fontWeight:600}}><span>Deposit Required</span><span>${fmt(quote.deposit)}</span></div>
       </div>
       {quote.notes&&<div data-brk="" style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:12,marginBottom:16,fontSize:f(12)}}><strong>Notes:</strong> {quote.notes}</div>}
-      {pdf&&quote.photos&&quote.photos.length>0&&<div data-brk="" style={{fontSize:f(11),color:"#6B7280",marginBottom:12}}>Job photos ({quote.photos.length}) are on the next page.</div>}
+      {pdf&&quote.photos&&quote.photos.length>0&&quote.sharePhotos!==false&&<div data-brk="" style={{fontSize:f(11),color:"#6B7280",marginBottom:12}}>Job photos ({quote.photos.length}) are on the next page.</div>}
       <div data-brk="" style={{display:"flex",gap:24,borderTop:"1px solid #E5E7EB",paddingTop:20,marginBottom:8,marginTop:pdf?24:0}}>
         <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:f(11),color:"#6B7280"}}>Customer Signature</div><div style={{fontSize:f(11),color:"#6B7280"}}>Date: _______________</div></div>
         <div style={{flex:1}}><div style={{borderBottom:"1px solid #111",paddingBottom:36,marginBottom:6,fontSize:f(11),color:"#6B7280"}}>Contractor Signature</div><div style={{fontSize:f(11),color:"#6B7280"}}>Date: _______________</div></div>
@@ -997,7 +1006,8 @@ function QuotePhotosPage({ quote, company }) {
 }
 
 function PrintView({quote,company,autoPrint,onClose}) {
-  const hasPhotos = quote.photos && quote.photos.length > 0;
+  const hasPhotos = quote.photos && quote.photos.length > 0 && quote.sharePhotos !== false;
+  const privatePhotos = quote.photos && quote.photos.length > 0 && quote.sharePhotos === false ? quote.photos.length : 0;
   const page1Ref = useRef(null);
   const page2Ref = useRef(null);
   const [pdf,setPdf] = useState(null);          // {file, pages}
@@ -1077,6 +1087,7 @@ function PrintView({quote,company,autoPrint,onClose}) {
       <div className="no-print" style={{maxWidth:600,margin:"20px auto 0",display:"flex",flexDirection:"column",gap:8,paddingBottom:20}}>
         <button onClick={sharePdf} disabled={busy} style={{width:"100%",padding:"14px",background:busy?"#9CA3AF":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",border:"none",borderRadius:12,fontSize:15,fontWeight:700,cursor:busy?"default":"pointer",boxShadow:busy?"none":"0 4px 14px #F9731644"}}><Icon name="share" size={18} color="#fff" style={{display:"inline",verticalAlign:"middle",marginRight:6}}/> {label}</button>
         {pdfState==="ready"&&pdf&&<div style={{textAlign:"center",fontSize:11,color:"#9CA3AF"}}>PDF ready · {pdf.pages} {pdf.pages===1?"page":"pages"} · Letter size</div>}
+        {privatePhotos>0&&<div style={{textAlign:"center",fontSize:11,color:"#9CA3AF"}}>{privatePhotos} job {privatePhotos===1?"photo is":"photos are"} private and not in this PDF</div>}
       </div>
 
       {/* Hidden Letter-size pages used to build the PDF */}
