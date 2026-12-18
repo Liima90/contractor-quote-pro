@@ -785,10 +785,11 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
           <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px"}}>Line Items</div>
           <span style={{fontSize:10,color:"#7D859088"}}>Tap price to edit</span>
         </div>
-        {quote.items.map((item,i)=>(
+        {quote.items.map((item,i)=>{ const off=!item.included&&!(item.total>0); return (
           <div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #21262D33"}}>
             <div style={{flex:1}}>
-              <div style={{fontSize:13,color:"#E6EDF3"}}>{item.label}</div>
+              <div style={{fontSize:13,color:off?"#7D8590":"#E6EDF3",textDecoration:off?"line-through":"none"}}>{item.label}</div>
+              {off&&editIdx!==i&&<div style={{fontSize:10,color:"#7D8590",marginTop:1}}>Hidden from customer's quote · tap price to restore</div>}
               {editIdx===i?(
                 <div style={{display:"flex",alignItems:"center",gap:6,marginTop:4}}>
                   <span style={{fontSize:11,color:"#7D8590"}}>{fmt(item.qty)} {item.unit} × $</span>
@@ -804,9 +805,9 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
                 </div>
               )}
             </div>
-            <span style={{fontSize:13,fontWeight:600,color:item.included?"#4ADE80":"#E6EDF3",marginLeft:8}}>{item.included?"Included":"$"+fmt(item.total)}</span>
+            <span style={{fontSize:13,fontWeight:600,color:item.included?"#4ADE80":off?"#7D8590":"#E6EDF3",marginLeft:8}}>{item.included?"Included":"$"+fmt(item.total)}</span>
           </div>
-        ))}
+        );})}
         <div style={{height:1,background:"#21262D",margin:"10px 0"}}/>
         <div style={{display:"flex",justifyContent:"space-between",padding:"3px 0"}}><span style={{fontSize:12,color:"#7D8590"}}>Subtotal</span><span style={{fontSize:12,color:"#7D8590"}}>${fmt(quote.subtotal)}</span></div>
         {quote.discountAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"3px 0"}}><span style={{fontSize:12,color:"#4ADE80"}}>Discount</span><span style={{fontSize:12,color:"#4ADE80"}}>-${fmt(quote.discountAmt)}</span></div>}
@@ -950,7 +951,7 @@ function QuoteMain({ quote, company, pdf }) {
           </tr>
         </thead>
         <tbody>
-          {quote.items.map((item,i)=>(
+          {quote.items.filter(item=>item.included||item.total>0).map((item,i)=>(
             <tr key={i} data-brk="" style={{background:i%2===0?"#fff":"#F9FAFB",borderBottom:"1px solid #E5E7EB"}}>
               <td style={{padding:"8px 10px"}}>{item.label}</td>
               <td style={{padding:"8px 10px",textAlign:"center",whiteSpace:pdf?"nowrap":"normal"}}>{fmt(item.qty)} {item.unit}</td>
