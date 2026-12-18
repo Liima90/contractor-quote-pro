@@ -724,7 +724,14 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
   const [viewPhoto,setViewPhoto]=useState(null);
   const [editIdx,setEditIdx]=useState(null);
   const [editPrice,setEditPrice]=useState("");
+  const [info,setInfo]=useState(null); // draft while editing Customer & Job
   const c=SVC_COLORS[quote.service];
+  const startEditInfo=()=>setInfo({customerName:quote.customerName||"",customerPhone:quote.customerPhone||"",customerEmail:quote.customerEmail||"",jobAddress:quote.jobAddress||"",city:quote.city||"",state:quote.state||"",zip:quote.zip||"",jobDate:quote.jobDate||"",validUntil:quote.validUntil||"",notes:quote.notes||""});
+  const setI=(k,v)=>setInfo(d=>({...d,[k]:v}));
+  const infoMissing=info?{name:!info.customerName.trim(),addr:!info.jobAddress.trim()}:{};
+  const saveInfo=()=>{ if(infoMissing.name||infoMissing.addr) return; onUpdateQuote({...quote,...info,customerName:info.customerName.trim(),jobAddress:info.jobAddress.trim()}); setInfo(null); };
+  const dInp={width:"100%",padding:"10px 12px",background:"#0D1117",border:"1px solid #30363D",borderRadius:10,color:"#E6EDF3",fontSize:16,outline:"none",boxSizing:"border-box",minWidth:0};
+  const dDate={...dInp,display:"block",WebkitAppearance:"none",appearance:"none",minHeight:42,textAlign:"left"};
 
   const shareQuote = () => {
     onShare();
@@ -756,8 +763,33 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
       </div>
 
       <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
-        <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:10}}>Customer & Job</div>
-        {[["Customer",quote.customerName],["Phone",quote.customerPhone],["Email",quote.customerEmail],["Address",`${quote.jobAddress||""}${quote.city?`, ${quote.city}`:""}${quote.state?`, ${quote.state}`:""}`],["Job Date",fmtDate(quote.jobDate)],["Valid Until",fmtDate(quote.validUntil)],["Notes",quote.notes]].filter(([,v])=>v).map(([l,v])=>(
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+          <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px"}}>Customer & Job</div>
+          {!info&&<button onClick={startEditInfo} style={{display:"flex",alignItems:"center",gap:5,background:"#F9731618",border:"1px solid #F9731655",color:"#F97316",padding:"5px 12px",borderRadius:8,fontSize:12,fontWeight:700,cursor:"pointer"}}><Icon name="pencil" size={13} color="#F97316"/> Edit</button>}
+        </div>
+        {info?(<div>
+          <Field label="Customer *"><input style={{...dInp,...(infoMissing.name?{borderColor:"#F87171"}:{})}} value={info.customerName} onChange={e=>setI("customerName",e.target.value)}/></Field>
+          <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:10}}>
+            <Field label="Phone"><input style={dInp} type="tel" value={info.customerPhone} onChange={e=>setI("customerPhone",e.target.value)}/></Field>
+            <Field label="Email"><input style={dInp} type="email" value={info.customerEmail} onChange={e=>setI("customerEmail",e.target.value)}/></Field>
+          </div>
+          <Field label="Job Address *"><input style={{...dInp,...(infoMissing.addr?{borderColor:"#F87171"}:{})}} value={info.jobAddress} onChange={e=>setI("jobAddress",e.target.value)}/></Field>
+          <div style={{display:"grid",gridTemplateColumns:"minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)",gap:8}}>
+            <Field label="City"><input style={dInp} value={info.city} onChange={e=>setI("city",e.target.value)}/></Field>
+            <Field label="State"><input style={dInp} value={info.state} onChange={e=>setI("state",e.target.value)}/></Field>
+            <Field label="Zip"><input style={dInp} value={info.zip} onChange={e=>setI("zip",e.target.value)}/></Field>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:10}}>
+            <Field label="Job Date"><input style={dDate} type="date" value={info.jobDate} onChange={e=>{setI("jobDate",e.target.value);e.target.blur();}}/></Field>
+            <Field label="Valid Until"><input style={dDate} type="date" value={info.validUntil} onChange={e=>{setI("validUntil",e.target.value);e.target.blur();}}/></Field>
+          </div>
+          <Field label="Notes"><textarea style={{...dInp,height:60,resize:"none"}} value={info.notes} onChange={e=>setI("notes",e.target.value)}/></Field>
+          {(infoMissing.name||infoMissing.addr)&&<div style={{fontSize:11,color:"#F87171",marginBottom:8}}>Customer and job address are required.</div>}
+          <div style={{display:"flex",gap:8,marginTop:4}}>
+            <button onClick={()=>setInfo(null)} style={{flex:1,padding:11,borderRadius:10,background:"#21262D",border:"none",color:"#7D8590",fontSize:13,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+            <button onClick={saveInfo} style={{flex:2,padding:11,borderRadius:10,background:"#16A34A",border:"none",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer"}}>Save Changes</button>
+          </div>
+        </div>):[["Customer",quote.customerName],["Phone",quote.customerPhone],["Email",quote.customerEmail],["Address",`${quote.jobAddress||""}${quote.city?`, ${quote.city}`:""}${quote.state?`, ${quote.state}`:""}`],["Job Date",fmtDate(quote.jobDate)],["Valid Until",fmtDate(quote.validUntil)],["Notes",quote.notes]].filter(([,v])=>v).map(([l,v])=>(
           <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #21262D33"}}>
             <span style={{fontSize:12,color:"#7D8590",flexShrink:0,marginRight:8}}>{l}</span>
             <span style={{fontSize:13,color:"#E6EDF3",fontWeight:500,textAlign:"right"}}>{v}</span>
