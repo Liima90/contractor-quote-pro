@@ -724,6 +724,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
   const [viewPhoto,setViewPhoto]=useState(null);
   const [editIdx,setEditIdx]=useState(null);
   const [editPrice,setEditPrice]=useState("");
+  const [editQty,setEditQty]=useState("");
   const [info,setInfo]=useState(null); // draft while editing Customer & Job
   const c=SVC_COLORS[quote.service];
   const startEditInfo=()=>setInfo({customerName:quote.customerName||"",customerPhone:quote.customerPhone||"",customerEmail:quote.customerEmail||"",jobAddress:quote.jobAddress||"",city:quote.city||"",state:quote.state||"",zip:quote.zip||"",jobDate:quote.jobDate||"",validUntil:quote.validUntil||"",notes:quote.notes||""});
@@ -737,20 +738,40 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
     onShare();
   };
 
-  const saveItemPrice = (idx) => {
+  // Line items whose quantity maps straight to a field of the full Edit form (kept in sync)
+  const QTY_FIELDS = {
+    sanding:{"Floor Sanding":"sqft","Stain Application":"stainSf","Stair Sanding":"stairs","Board Repairs":"repairs","Molding":"moldingLf","Handrail Sanding":"handrailLf","Carpet Removal":"carpetSf"},
+    installing:{"Floor Installation":"instSqft","Floor Removal":"remSqft","Trim / Baseboards":"trimFt","Transition Strips":"transStrips","Stair Installation":"instStairs"},
+    combo:{"Floor Installation":"instSqft","Floor Removal":"remSqft","Trim / Baseboards":"trimFt","Transition Strips":"transStrips","Stair Installation":"instStairs","Floor Sanding":"sqft","Stain Application":"stainSf","Stair Sanding":"stairs","Board Repairs":"repairs","Molding":"moldingLf","Handrail Sanding":"handrailLf","Carpet Removal":"carpetSf"},
+    painting:{"Ceiling Painting":"ceilSqft","Trim Painting":"trimLf","Door Painting":"doors","Window Painting":"wins","Minor Patching":"minPatch","Major Patching":"majPatch"},
+  };
+  const saveItem = (idx) => {
     const newUp = parseFloat(editPrice);
-    if(isNaN(newUp)||newUp<0){setEditIdx(null);return;}
-    const newItems = quote.items.map((item,i)=>{
-      if(i!==idx) return item;
-      return {...item, up:newUp, total:item.qty*newUp};
-    });
+    const newQty = parseFloat(editQty);
+    if(isNaN(newUp)||newUp<0||isNaN(newQty)||newQty<0){setEditIdx(null);return;}
+    const edited = quote.items[idx];
+    let newItems = quote.items.map((item,i)=> i!==idx ? item : {...item, qty:newQty, up:newUp, total:newQty*newUp});
+    // Natural Finish = sanding area minus stained area
+    const sand = newItems.find(it=>it.label==="Floor Sanding");
+    const stainIt = newItems.find(it=>it.label==="Stain Application");
+    if(sand && stainIt && (edited.label==="Floor Sanding"||edited.label==="Stain Application")){
+      const nat = Math.max(0, sand.qty - stainIt.qty);
+      newItems = newItems.map(it=>it.included&&it.label.indexOf("Natural Finish")===0 ? {...it, qty:nat} : it).filter(it=>!(it.included&&it.label.indexOf("Natural Finish")===0&&it.qty<=0));
+    }
     const sub = newItems.reduce((s,i)=>s+i.total,0);
     const da = quote.discountAmt||0;
     const taxRate = quote.taxAmt>0&&quote.subtotal>0 ? (quote.taxAmt/((quote.subtotal||1)-da)) : 0;
     const taxAmt = (sub-da)*taxRate;
     const total = sub-da+taxAmt;
     const depositPct = quote.deposit>0&&quote.total>0 ? quote.deposit/quote.total : 0.5;
-    onUpdateQuote({...quote, items:newItems, subtotal:sub, taxAmt, total, deposit:total*depositPct});
+    let fd = quote._formData;
+    const key = (QTY_FIELDS[quote.service]||{})[edited.label];
+    if(fd && key && newQty!==edited.qty){
+      fd = {...fd, [key]: String(newQty)};
+      if(key==="carpetSf") fd.carpetOn = newQty>0;
+      if(key==="instSqft" && quote.service==="combo" && !fd.sqft && sand) fd.sqft = String(sand.qty); // keep sanding area as it is
+    }
+    onUpdateQuote({...quote, items:newItems, subtotal:sub, taxAmt, total, deposit:total*depositPct, ...(fd?{_formData:fd}:{})});
     setEditIdx(null);
   };
   return (
@@ -820,25 +841,26 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
       <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
           <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px"}}>Line Items</div>
-          <span style={{fontSize:10,color:"#7D859088"}}>Tap price to edit</span>
+          <span style={{fontSize:10,color:"#7D859088"}}>Tap qty or price to edit</span>
         </div>
         {quote.items.map((item,i)=>{ const off=!item.included&&!(item.total>0); return (
           <div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #21262D33"}}>
             <div style={{flex:1}}>
               <div style={{fontSize:13,color:off?"#7D8590":"#E6EDF3",textDecoration:off?"line-through":"none"}}>{item.label}</div>
-              {off&&editIdx!==i&&<div style={{fontSize:10,color:"#7D8590",marginTop:1}}>Hidden from customer's quote · tap price to restore</div>}
+              {off&&editIdx!==i&&<div style={{fontSize:10,color:"#7D8590",marginTop:1}}>Hidden from customer's quote · tap to restore</div>}
               {editIdx===i?(
                 <div style={{display:"flex",alignItems:"center",gap:6,marginTop:4}}>
-                  <span style={{fontSize:11,color:"#7D8590"}}>{fmt(item.qty)} {item.unit} × $</span>
-                  <input type="number" inputMode="decimal" value={editPrice} onChange={e=>setEditPrice(e.target.value)} autoFocus style={{width:70,padding:"4px 6px",background:"#0D1117",border:"1px solid #F97316",borderRadius:6,color:"#F97316",fontSize:13,fontWeight:700,outline:"none"}}/>
-                  <button onClick={()=>saveItemPrice(i)} style={{background:"#16A34A",border:"none",color:"#fff",padding:"4px 10px",borderRadius:6,fontSize:11,fontWeight:700,cursor:"pointer"}}>✓</button>
+                  <input type="number" inputMode="decimal" value={editQty} onChange={e=>setEditQty(e.target.value)} aria-label="Quantity" style={{width:72,padding:"4px 6px",background:"#0D1117",border:"1px solid #F97316",borderRadius:6,color:"#F97316",fontSize:16,fontWeight:700,outline:"none"}}/>
+                  <span style={{fontSize:11,color:"#7D8590"}}>{item.unit} × $</span>
+                  <input type="number" inputMode="decimal" value={editPrice} onChange={e=>setEditPrice(e.target.value)} aria-label="Unit price" style={{width:64,padding:"4px 6px",background:"#0D1117",border:"1px solid #F97316",borderRadius:6,color:"#F97316",fontSize:16,fontWeight:700,outline:"none"}}/>
+                  <button onClick={()=>saveItem(i)} style={{background:"#16A34A",border:"none",color:"#fff",padding:"4px 10px",borderRadius:6,fontSize:11,fontWeight:700,cursor:"pointer"}}>✓</button>
                   <button onClick={()=>setEditIdx(null)} style={{background:"#21262D",border:"none",color:"#7D8590",padding:"4px 8px",borderRadius:6,fontSize:11,cursor:"pointer"}}>✕</button>
                 </div>
               ):item.included?(
                 <div style={{fontSize:11,color:"#7D8590"}}>{fmt(item.qty)} {item.unit} · included in sanding</div>
               ):(
-                <div onClick={()=>{setEditIdx(i);setEditPrice(String(item.up));}} style={{fontSize:11,color:"#F97316",cursor:"pointer"}}>
-                  {fmt(item.qty)} {item.unit} × <span style={{textDecoration:"underline",textDecorationStyle:"dashed"}}>${fmt(item.up)}</span>
+                <div onClick={()=>{setEditIdx(i);setEditPrice(String(item.up));setEditQty(String(item.qty));}} style={{fontSize:11,color:"#F97316",cursor:"pointer"}}>
+                  <span style={{textDecoration:"underline",textDecorationStyle:"dashed"}}>{fmt(item.qty)}</span> {item.unit} × <span style={{textDecoration:"underline",textDecorationStyle:"dashed"}}>${fmt(item.up)}</span>
                 </div>
               )}
             </div>
