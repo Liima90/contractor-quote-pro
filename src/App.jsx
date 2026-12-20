@@ -387,7 +387,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
           <Field label="Zip"><input style={inp} value={zip} onChange={e=>setZip(e.target.value)} placeholder="33101"/></Field>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-          <Field label="Job Date"><input style={inp} type="date" value={jobDate} onChange={e=>{setJobDate(e.target.value);e.target.blur();}}/></Field>
+          <Field label="Quote Date"><input style={inp} type="date" value={jobDate} onChange={e=>{setJobDate(e.target.value);e.target.blur();}}/></Field>
           <Field label="Valid Until"><input style={inp} type="date" value={valid} onChange={e=>{setValid(e.target.value);e.target.blur();}}/></Field>
         </div>
         <Field label="Notes"><textarea style={{...inp,height:56,resize:"none"}} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Special instructions..."/></Field>
@@ -780,7 +780,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
             <Field label="Zip"><input style={dInp} value={info.zip} onChange={e=>setI("zip",e.target.value)}/></Field>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:10}}>
-            <Field label="Job Date"><input style={dDate} type="date" value={info.jobDate} onChange={e=>{setI("jobDate",e.target.value);e.target.blur();}}/></Field>
+            <Field label="Quote Date"><input style={dDate} type="date" value={info.jobDate} onChange={e=>{setI("jobDate",e.target.value);e.target.blur();}}/></Field>
             <Field label="Valid Until"><input style={dDate} type="date" value={info.validUntil} onChange={e=>{setI("validUntil",e.target.value);e.target.blur();}}/></Field>
           </div>
           <Field label="Notes"><textarea style={{...dInp,height:60,resize:"none"}} value={info.notes} onChange={e=>setI("notes",e.target.value)}/></Field>
@@ -789,7 +789,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
             <button onClick={()=>setInfo(null)} style={{flex:1,padding:11,borderRadius:10,background:"#21262D",border:"none",color:"#7D8590",fontSize:13,fontWeight:600,cursor:"pointer"}}>Cancel</button>
             <button onClick={saveInfo} style={{flex:2,padding:11,borderRadius:10,background:"#16A34A",border:"none",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer"}}>Save Changes</button>
           </div>
-        </div>):[["Customer",quote.customerName],["Phone",quote.customerPhone],["Email",quote.customerEmail],["Address",`${quote.jobAddress||""}${quote.city?`, ${quote.city}`:""}${quote.state?`, ${quote.state}`:""}`],["Job Date",fmtDate(quote.jobDate)],["Valid Until",fmtDate(quote.validUntil)],["Notes",quote.notes]].filter(([,v])=>v).map(([l,v])=>(
+        </div>):[["Customer",quote.customerName],["Phone",quote.customerPhone],["Email",quote.customerEmail],["Address",`${quote.jobAddress||""}${quote.city?`, ${quote.city}`:""}${quote.state?`, ${quote.state}`:""}`],["Quote Date",fmtDate(quote.jobDate)],["Valid Until",fmtDate(quote.validUntil)],["Notes",quote.notes]].filter(([,v])=>v).map(([l,v])=>(
           <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #21262D33"}}>
             <span style={{fontSize:12,color:"#7D8590",flexShrink:0,marginRight:8}}>{l}</span>
             <span style={{fontSize:13,color:"#E6EDF3",fontWeight:500,textAlign:"right"}}>{v}</span>
@@ -968,7 +968,7 @@ function QuoteMain({ quote, company, pdf }) {
         </div>
       </div>
       <div data-brk="" style={{display:"flex",flexWrap:"wrap",gap:"4px 20px",marginBottom:16,fontSize:f(12)}}>
-        <span><strong>Date:</strong> {fmtDate(quote.jobDate)}</span>
+        <span><strong>Quote Date:</strong> {fmtDate(quote.jobDate)}</span>
         <span><strong>Valid Until:</strong> {fmtDate(quote.validUntil)}</span>
       </div>
       <div data-brk="" style={{background:"#F9FAFB",border:"1px solid #E5E7EB",borderRadius:8,padding:14,marginBottom:16}}>
