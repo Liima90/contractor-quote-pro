@@ -89,7 +89,22 @@ const loadPricing = () => {
   return merged;
 };
 
+// Wide screens (computer, iPad landscape) get the desktop layout; phones keep the mobile layout
+const DESKTOP_MQ = "(min-width: 900px)";
+function useIsDesktop(){
+  const get = () => { try { return window.matchMedia(DESKTOP_MQ).matches; } catch(e) { return false; } };
+  const [d,setD] = useState(get);
+  useEffect(()=>{
+    let mq; try { mq = window.matchMedia(DESKTOP_MQ); } catch(e) { return; }
+    const h = e => setD(e.matches);
+    if(mq.addEventListener) mq.addEventListener("change",h); else mq.addListener(h);
+    return () => { if(mq.removeEventListener) mq.removeEventListener("change",h); else mq.removeListener(h); };
+  },[]);
+  return d;
+}
+
 export default function App() {
+  const desk = useIsDesktop();
   const [quotes,setQuotes] = useState(()=>loadData("cqp_quotes",[]));
   const [pricing,setPricing] = useState(()=>loadPricing());
   const [company,setCompany] = useState(()=>loadData("cqp_company",{name:"",phone:"",email:"",address:"",city:"",state:"",zip:"",license:""}));
@@ -131,20 +146,7 @@ export default function App() {
 
   const curNav = ["sanding","installing","combo","painting","edit"].includes(screen)?"home":screen==="detail"?"quotes":screen;
 
-  return (
-    <div style={{display:"flex",flexDirection:"column",height:"100vh",background:"#0D1117",color:"#E6EDF3",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",overflow:"hidden",maxWidth:430,margin:"0 auto"}}>
-      {/* Header */}
-      <header style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",background:"#161B22",borderBottom:"1px solid #21262D",flexShrink:0,zIndex:10}}>
-        <div style={{display:"flex",alignItems:"center",gap:8}}>
-          {screen==="home"
-            ? <><Icon name="pencil" size={22} color="#F97316" style={{marginRight:4}}/><span style={{fontSize:17,fontWeight:800,color:"#fff"}}>ContractorQuote <span style={{color:"#F97316"}}>Pro</span></span></>
-            : <button onClick={goBack} style={{background:"none",border:"none",color:"#F97316",fontSize:15,fontWeight:700,cursor:"pointer",padding:0}}>← Back</button>}
-        </div>
-        <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>PRO</span>
-      </header>
-
-      {/* Main */}
-      <main style={{flex:1,overflowY:"auto",overflowX:"hidden",paddingBottom:75}}>
+  const screens = (<>
         {screen==="home"      && <HomeScreen setScreen={navigate}/>}
         {screen==="sanding"   && <QuoteForm service="sanding"    pricing={pricing.sanding}    quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
         {screen==="installing"&& <QuoteForm service="installing" pricing={pricing.installing} quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
@@ -154,8 +156,58 @@ export default function App() {
         {screen==="quotes"    && <DashboardScreen quotes={quotes} onSelect={id=>{setSelId(id);navigate("detail");}} onDup={dupQuote} onStatus={updateStatus} onDelete={deleteQuote}/>}
         {screen==="detail"    && selQuote && <DetailScreen quote={selQuote} onPrint={()=>{setAutoPrint(true);setPrintQ(selQuote);}} onShare={()=>{setAutoPrint(false);setPrintQ(selQuote);}} onStatus={updateStatus} onDup={dupQuote} onEdit={editQuote} onUpdateQuote={updateQuoteInPlace}/>}
         {screen==="settings"  && <SettingsScreen pricing={pricing} setPricing={setPricing} company={company} setCompany={setCompany}/>}
-      </main>
+  </>);
+  const TITLES = {home:"New Quote",sanding:"New Sanding Quote",installing:"New Installing Quote",combo:"New Install & Sand Quote",painting:"New Painting Quote",edit:"Edit Quote",quotes:"Quotes",detail:selQuote?selQuote.quoteNumber:"Quote",settings:"Settings"};
+  const NAV = [{id:"home",icon:"home",label:"New Quote"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"settings",icon:"gear",label:"Settings"}];
+  const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 
+  // One tree for both layouts, so switching (window resize, iPad rotation) never wipes a half-filled form
+  return (
+    <div style={desk?{display:"flex",height:"100vh",background:"#0D1117",color:"#E6EDF3",fontFamily:font,overflow:"hidden"}:{display:"flex",flexDirection:"column",height:"100vh",background:"#0D1117",color:"#E6EDF3",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",overflow:"hidden",maxWidth:430,margin:"0 auto"}}>
+      {desk&&(
+      <aside style={{width:236,flexShrink:0,background:"#161B22",borderRight:"1px solid #21262D",display:"flex",flexDirection:"column",padding:"18px 12px"}}>
+        <button onClick={()=>navigate("home")} style={{display:"flex",alignItems:"center",gap:8,background:"none",border:"none",cursor:"pointer",padding:"4px 8px 22px",textAlign:"left"}}>
+          <Icon name="pencil" size={22} color="#F97316"/>
+          <span style={{fontSize:16,fontWeight:800,color:"#fff",lineHeight:1.15}}>ContractorQuote <span style={{color:"#F97316"}}>Pro</span></span>
+        </button>
+        {NAV.map(i=>{ const on=curNav===i.id; return (
+          <button key={i.id} onClick={()=>navigate(i.id)} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"11px 12px",marginBottom:4,borderRadius:10,border:"none",cursor:"pointer",textAlign:"left",background:on?"#F9731618":"transparent",color:on?"#F97316":"#9BA3AE",fontSize:14,fontWeight:on?700:600}}>
+            <Icon name={i.icon} size={20} color={on?"#F97316":"#7D8590"}/>
+            <span style={{flex:1}}>{i.label}</span>
+            {i.id==="quotes"&&quotes.length>0&&<span style={{fontSize:11,fontWeight:700,color:on?"#F97316":"#7D8590",background:on?"#F9731622":"#21262D",borderRadius:10,padding:"1px 8px"}}>{quotes.length}</span>}
+          </button>
+        );})}
+        <div style={{flex:1}}/>
+        <div style={{borderTop:"1px solid #21262D",padding:"14px 8px 2px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
+          <span style={{fontSize:12,color:"#7D8590",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{company&&company.name?company.name:"Your company"}</span>
+          <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"2px 9px",borderRadius:20,fontSize:10,fontWeight:700,flexShrink:0}}>PRO</span>
+        </div>
+      </aside>
+      )}
+      <div style={desk?{flex:1,minWidth:0,display:"flex",flexDirection:"column"}:{display:"contents"}}>
+        <header style={desk?{display:"flex",alignItems:"center",gap:14,padding:"0 28px",height:58,flexShrink:0,background:"#0D1117",borderBottom:"1px solid #21262D"}:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",background:"#161B22",borderBottom:"1px solid #21262D",flexShrink:0,zIndex:10}}>
+          {desk?<>
+          {!["home","quotes","settings"].includes(screen)&&<>
+            <button onClick={goBack} style={{background:"none",border:"none",color:"#F97316",fontSize:14,fontWeight:700,cursor:"pointer",padding:0}}>← Back</button>
+            <span style={{width:1,height:18,background:"#30363D"}}/>
+          </>}
+          <span style={{fontSize:17,fontWeight:700,color:"#fff"}}>{TITLES[screen]||""}</span>
+
+          </>:<>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          {screen==="home"
+            ? <><Icon name="pencil" size={22} color="#F97316" style={{marginRight:4}}/><span style={{fontSize:17,fontWeight:800,color:"#fff"}}>ContractorQuote <span style={{color:"#F97316"}}>Pro</span></span></>
+            : <button onClick={goBack} style={{background:"none",border:"none",color:"#F97316",fontSize:15,fontWeight:700,cursor:"pointer",padding:0}}>← Back</button>}
+        </div>
+        <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>PRO</span>
+
+          </>}
+        </header>
+        <main style={desk?{flex:1,overflowY:"auto",overflowX:"hidden"}:{flex:1,overflowY:"auto",overflowX:"hidden",paddingBottom:75}}>
+          <div style={desk?{maxWidth:1180,margin:"0 auto",padding:"8px 16px 40px"}:undefined}>{screens}</div>
+        </main>
+      </div>
+      {!desk&&(<>
       {/* Bottom Nav */}
       <nav style={{display:"flex",justifyContent:"space-around",padding:"8px 0 16px",background:"#161B22",borderTop:"1px solid #21262D",position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,zIndex:20}}>
         {[{id:"home",icon:"home",label:"Home"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"settings",icon:"gear",label:"Settings"}].map(i=>(
@@ -165,11 +217,13 @@ export default function App() {
           </button>
         ))}
       </nav>
+      </>)}
     </div>
   );
 }
 
 function HomeScreen({setScreen}) {
+  const desk=useIsDesktop();
   const svcs = [
     {id:"sanding",   desc:"Sanding, staining, finish coats, repairs & stairs"},
     {id:"installing",desc:"Installation, removal, prep, trim & patterns"},
@@ -184,10 +238,10 @@ function HomeScreen({setScreen}) {
         <p style={{fontSize:13,color:"#7D8590",margin:0}}>Create professional job quotes in minutes</p>
       </div>
 
-      <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:12}}>START A NEW QUOTE</div>
-      <div style={{display:"flex",flexDirection:"column",gap:12,marginBottom:28}}>
+      <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:12,...(desk?{maxWidth:920,margin:"0 auto 12px"}:{})}}>START A NEW QUOTE</div>
+      <div style={desk?{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:28,maxWidth:920,margin:"0 auto 28px"}:{display:"flex",flexDirection:"column",gap:12,marginBottom:28}}>
         {svcs.map(s=>(
-          <button key={s.id} onClick={()=>setScreen(s.id)} style={{display:"flex",alignItems:"center",gap:14,padding:"18px 16px",borderRadius:16,border:`1px solid ${SVC_COLORS[s.id]}44`,background:`${SVC_COLORS[s.id]}0D`,cursor:"pointer",textAlign:"left",width:"100%",transition:"transform 0.1s"}}>
+          <button key={s.id} onClick={()=>setScreen(s.id)} style={{display:"flex",alignItems:"center",gap:14,padding:desk?"24px 20px":"18px 16px",borderRadius:16,border:`1px solid ${SVC_COLORS[s.id]}44`,background:`${SVC_COLORS[s.id]}0D`,cursor:"pointer",textAlign:"left",width:"100%",transition:"transform 0.1s"}}>
             <div style={{width:56,height:56,borderRadius:14,display:"flex",alignItems:"center",justifyContent:"center",background:SVC_COLORS[s.id]+"22",flexShrink:0}}><SvcIcon svc={s.id} size={46}/></div>
             <div style={{flex:1}}>
               <div style={{fontSize:16,fontWeight:700,color:"#E6EDF3",marginBottom:3}}>{SVC_NAMES[s.id]}</div>
@@ -204,6 +258,7 @@ function HomeScreen({setScreen}) {
 function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
   const p=pricing; const ac=SVC_COLORS[service];
   const eq=editQuote||{}; const efd=eq._formData||{};
+  const desk=useIsDesktop();
   const inp = {width:"100%",padding:"11px 12px",background:"#0D1117",border:"1px solid #30363D",borderRadius:10,color:"#E6EDF3",fontSize:14,outline:"none",boxSizing:"border-box"};
   const card = {background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:14};
 
@@ -373,6 +428,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
         <div><div style={{fontSize:15,fontWeight:700,color:ac}}>{editQuote?"Edit":"New"} {SVC_NAMES[service]} Quote</div><div style={{fontSize:11,color:"#7D8590"}}>{editQuote?`Editing ${editQuote.quoteNumber}`:"Fill in details to calculate your quote"}</div></div>
       </div>
 
+      <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) 380px",gap:24,alignItems:"start"}:undefined}><div>
       <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}>CUSTOMER & JOB INFO</div>
       <div style={card}>
         <Field label="Full Name *" error={errs.name}><input style={{...inp,...(errs.name?{borderColor:"#F87171"}:{})}} value={name} onChange={e=>setName(e.target.value)} placeholder="John Smith"/></Field>
@@ -517,10 +573,11 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
         <Toggle label="Apply Tax?" value={applyTax} onChange={setApplyTax}/>
       </div>
 
+      </div><div style={desk?{position:"sticky",top:16,maxHeight:"calc(100vh - 110px)",overflowY:"auto",paddingRight:2}:undefined}>
       <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}>LIVE QUOTE SUMMARY</div>
       <div style={{...card,background:"linear-gradient(135deg,#0D1117,#161B22)",borderColor:ac+"44",marginBottom:16}}>
         {calc.items.length===0
-          ? <div style={{textAlign:"center",color:"#7D8590",fontSize:13,padding:"20px 0"}}><Icon name="arrowup" size={16} color="#7D8590" style={{display:"inline",verticalAlign:"middle"}}/> Fill in the details above to see your quote</div>
+          ? <div style={{textAlign:"center",color:"#7D8590",fontSize:13,padding:"20px 0"}}>{desk?"Fill in the details on the left to see your quote":<><Icon name="arrowup" size={16} color="#7D8590" style={{display:"inline",verticalAlign:"middle"}}/> Fill in the details above to see your quote</>}</div>
           : <>
               {calc.items.map((item,i)=>(
                 <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #21262D33"}}>
@@ -549,12 +606,14 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
         <button onClick={onBack} style={{flex:1,padding:14,borderRadius:12,background:"#21262D",border:"none",color:"#7D8590",fontSize:14,fontWeight:600,cursor:"pointer"}}>Cancel</button>
         <button onClick={doSave} style={{flex:2,padding:14,borderRadius:12,background:`linear-gradient(135deg,${ac},${ac}bb)`,border:"none",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",boxShadow:`0 4px 14px ${ac}44`}}>{editQuote?"Update Quote →":"Save Quote →"}</button>
       </div>
+      </div></div>
     </div>
   );
 }
 
 function DashboardScreen({quotes,onSelect,onDup,onStatus,onDelete}) {
   const [search,setSearch]=useState(""); const [fSvc,setFSvc]=useState("all"); const [fSt,setFSt]=useState("all");
+  const desk=useIsDesktop();
   const [confirmDel,setConfirmDel]=useState(null);
   const filtered=quotes.filter(q=>{
     const s=search.toLowerCase();
@@ -590,7 +649,7 @@ function DashboardScreen({quotes,onSelect,onDup,onStatus,onDelete}) {
       </div>
       {filtered.length===0
         ? <div style={{textAlign:"center",padding:"50px 20px"}}><div style={{marginBottom:12}}><Icon name="clipboard" size={44} color="#7D8590"/></div><div style={{fontSize:13,color:"#7D8590"}}>{quotes.length===0?"No quotes yet.\nCreate your first one from Home!":"No quotes match your filters."}</div></div>
-        : <div style={{display:"flex",flexDirection:"column",gap:10}}>
+        : <div style={desk?{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(340px,1fr))",gap:14}:{display:"flex",flexDirection:"column",gap:10}}>
             {filtered.map(q=>(
               <div key={q.id} style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:"14px",transition:"background 0.1s"}}>
                 <div onClick={()=>onSelect(q.id)} style={{cursor:"pointer"}}>
@@ -721,6 +780,7 @@ function PhotoLightbox({photos,index,onClose,onNav}) {
 
 function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote}) {
   const [showMenu,setShowMenu]=useState(false);
+  const desk=useIsDesktop();
   const [viewPhoto,setViewPhoto]=useState(null);
   const [editIdx,setEditIdx]=useState(null);
   const [editPrice,setEditPrice]=useState("");
@@ -783,6 +843,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
         <Pill status={quote.status}/>
       </div>
 
+      <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1.15fr)",gap:24,alignItems:"start"}:undefined}><div>
       <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
           <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px"}}>Customer & Job</div>
@@ -838,6 +899,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
         <PhotoLightbox photos={quote.photos} index={viewPhoto} onClose={()=>setViewPhoto(null)} onNav={setViewPhoto}/>
       )}
 
+      </div><div>
       <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
           <div style={{fontSize:11,fontWeight:700,color:"#7D8590",textTransform:"uppercase",letterSpacing:"0.5px"}}>Line Items</div>
@@ -904,6 +966,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
           ))}
         </div>
       )}
+      </div></div>
     </div>
   );
 }
@@ -1167,6 +1230,7 @@ function PrintView({quote,company,autoPrint,onClose}) {
 
 function SettingsScreen({pricing,setPricing,company,setCompany}) {
   const [local,setLocal]=useState(pricing); const [tab,setTab]=useState("sanding"); const [saved,setSaved]=useState(false);
+  const desk=useIsDesktop();
   const [localCo,setLocalCo]=useState(company); const [coSaved,setCoSaved]=useState(false);
   const upd=(svc,key,val)=>setLocal(p=>({...p,[svc]:{...p[svc],[key]:parseFloat(val)||0}}));
   const updCo=(key,val)=>setLocalCo(p=>({...p,[key]:val}));
@@ -1182,6 +1246,7 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
   };
   return (
     <div style={{padding:16}}>
+      <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:24,alignItems:"start"}:undefined}><div>
       {/* Company Profile Section */}
       <div style={{fontSize:11,fontWeight:700,color:"#F97316",letterSpacing:"1px",marginBottom:10}}><Icon name="building" size={14} color="#F97316" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> MY COMPANY</div>
       <p style={{fontSize:12,color:"#7D8590",marginTop:0,marginBottom:10}}>Your company info will appear on printed quotes instead of "ContractorQuote Pro".</p>
@@ -1204,6 +1269,7 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
         Save Company Profile
       </button>
 
+      </div><div>
       {/* Pricing Section */}
       <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}><Icon name="dollar" size={14} color="#7D8590" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> PRICING RATES</div>
       <p style={{fontSize:12,color:"#7D8590",marginTop:0,marginBottom:10}}>Edit your default pricing rates for new quotes.</p>
@@ -1235,6 +1301,7 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
       <button onClick={doSave} style={{width:"100%",padding:13,borderRadius:12,background:`linear-gradient(135deg,${SVC_COLORS[tab]},${SVC_COLORS[tab]}cc)`,border:"none",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",boxShadow:`0 4px 14px ${SVC_COLORS[tab]}44`}}>
         Save {SVC_NAMES[tab]} Pricing
       </button>
+      </div></div>
     </div>
   );
 }
