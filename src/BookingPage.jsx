@@ -1,42 +1,79 @@
 // Public booking page: customers open it by scanning the QR code on the business card.
 // URL: /book/<slug>. Lives outside the contractor app (no login) and loads on its own.
-import { useEffect, useMemo, useRef, useState } from "react";
+// /book/demo shows sample data and saves nothing.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@fontsource/barlow/400.css";
 import "@fontsource/barlow/500.css";
 import "@fontsource/barlow/600.css";
 import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/barlow-condensed/700.css";
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 
-// ---------- data (mock for the design review; replaced by the cloud later) ----------
-const PREVIEW = true; // design preview: nothing is saved yet
 const SERVICES = [
   { id: "sanding", name: "Sand & refinish", desc: "Bring worn or scratched hardwood back to new" },
   { id: "installing", name: "Install new hardwood", desc: "Solid or engineered, including old floor removal" },
   { id: "combo", name: "Install & sand", desc: "Unfinished hardwood installed, then sanded and finished on site" },
-  { id: "other", name: "Not sure yet", desc: "Tell me about the floor and I'll take a look" },
+  { id: "painting", name: "Painting", desc: "Walls, ceilings, trim and doors" },
+  { id: "other", name: "Not sure yet", desc: "Tell me about the job and I'll take a look" },
 ];
-function mockProfile() {
-  return {
-    name: "Lima Prime Services",
-    phone: "(704) 555-0182",
-    area: "Charlotte, Matthews & nearby",
-    owner: "Luiz Lima",
-    about: "11 years sanding, refinishing and installing hardwood. I come out myself, measure every room and give you a written quote.",
-    visitMinutes: 45,
-    state: "NC",
-  };
+const DEMO = {
+  business_name: "Lima Prime Services", phone: "(704) 555-0182", area: "Charlotte, Matthews & nearby", owner_name: "Luiz Lima",
+  about: "11 years sanding, refinishing and installing hardwood. I come out myself, measure every room and give you a written quote.",
+  state: "NC", services: ["sanding", "installing", "combo", "other"], visit_minutes: 45, slot_minutes: 60,
+  hours: { "1": ["16:30", "19:30"], "2": ["16:30", "19:30"], "3": ["16:30", "19:30"], "4": ["16:30", "19:30"], "5": ["16:30", "19:30"], "6": ["08:00", "12:00"] },
+  blocked_dates: [], notice_hours: 12, days_ahead: 30, timezone: "America/New_York", taken: [],
+};
+
+// ---------- talking to the cloud (two public functions only) ----------
+async function rpc(fn, args) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" }, body: JSON.stringify(args) });
+  const text = await r.text(); let data = null; try { data = text ? JSON.parse(text) : null; } catch (e) {}
+  if (!r.ok) { const code = (data && (data.message || data.error)) || `http_${r.status}`; const err = new Error(code); err.code = code; throw err; }
+  return data;
 }
-function mockSlots() {
-  // weekdays after work, Saturday mornings, Sundays off; a few already taken
-  const out = []; const now = new Date(); now.setHours(0, 0, 0, 0);
-  for (let i = 1; i <= 42; i++) {
-    const d = new Date(now); d.setDate(now.getDate() + i);
-    const wd = d.getDay(); if (wd === 0) continue;
-    const md = `${d.getMonth() + 1}-${d.getDate()}`; if (["12-24", "12-25", "12-31", "1-1"].includes(md)) continue;
-    const times = wd === 6 ? ["08:00", "09:30", "11:00"] : ["16:30", "17:30", "18:30"];
-    out.push({ date: d, times: times.map((t, j) => ({ t, taken: (i * 7 + j) % 5 === 0 })) });
+
+// ---------- open times, worked out in the contractor's own time zone ----------
+const pad = n => String(n).padStart(2, "0");
+function tzParts(date, tz) {
+  const o = {}; new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(date).forEach(p => { o[p.type] = p.value; });
+  return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour % 24, mi: +o.minute, s: +o.second };
+}
+const tzOffset = (ms, tz) => { const p = tzParts(new Date(ms), tz); return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000; };
+function zonedToUtc(y, m, d, h, mi, tz) {
+  const guess = Date.UTC(y, m - 1, d, h, mi); const off = tzOffset(guess, tz); let t = guess - off;
+  const off2 = tzOffset(t, tz); if (off2 !== off) t = guess - off2; return new Date(t);
+}
+function buildDays(c) {
+  const tz = c.timezone || "America/New_York"; const now = Date.now(); const minAt = now + (c.notice_hours || 0) * 3600000;
+  const taken = new Set((c.taken || []).map(t => Date.parse(t))); const blocked = new Set(c.blocked_dates || []);
+  const today = tzParts(new Date(now), tz); const toMin = s => { const [h, mi] = String(s).split(":").map(Number); return h * 60 + mi; };
+  const out = [];
+  for (let i = 0; i <= (c.days_ahead || 30); i++) {
+    const base = new Date(Date.UTC(today.y, today.m - 1, today.d + i));
+    const y = base.getUTCFullYear(), m = base.getUTCMonth() + 1, d = base.getUTCDate();
+    const key = `${y}-${pad(m)}-${pad(d)}`; if (blocked.has(key)) continue;
+    const win = c.hours && c.hours[String(base.getUTCDay())]; if (!win || win.length !== 2) continue;
+    const ws = toMin(win[0]), we = toMin(win[1]); const times = [];
+    for (let t = ws; t + c.visit_minutes <= we; t += c.slot_minutes) {
+      const at = zonedToUtc(y, m, d, Math.floor(t / 60), t % 60, tz);
+      if (at.getTime() < minAt) continue;
+      times.push({ t: `${pad(Math.floor(t / 60))}:${pad(t % 60)}`, at, taken: taken.has(at.getTime()) });
+    }
+    if (times.length) out.push({ date: new Date(y, m - 1, d), key, times });
   }
   return out;
+}
+function compressPhoto(file) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => { const img = new Image(); img.onload = () => {
+      const s = Math.min(1, 1000 / Math.max(img.width, img.height)); const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL("image/jpeg", 0.6));
+    }; img.onerror = () => res(null); img.src = r.result; };
+    r.onerror = () => res(null); r.readAsDataURL(file);
+  });
 }
 
 // ---------- helpers ----------
@@ -47,13 +84,12 @@ const fmtDay = d => `${DOW[d.getDay()]}, ${MON[d.getMonth()]} ${d.getDate()}`;
 const telHref = p => "tel:" + String(p).replace(/[^0-9+]/g, "");
 const smsHref = p => "sms:" + String(p).replace(/[^0-9+]/g, "");
 function icsFor(profile, slot, address) {
-  const [h, m] = slot.t.split(":").map(Number);
-  const s = new Date(slot.date); s.setHours(h, m, 0, 0);
-  const e = new Date(s.getTime() + profile.visitMinutes * 60000);
+  const s = slot.at; const e = new Date(s.getTime() + profile.visitMinutes * 60000);
   const z = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ContractorQuote Pro//Booking//EN", "BEGIN:VEVENT", `UID:${Date.now()}@cqpro`, `DTSTAMP:${z(new Date())}`,
-    `DTSTART:${z(s)}`, `DTEND:${z(e)}`, `SUMMARY:Free floor estimate - ${profile.name}`, `LOCATION:${address.replace(/,/g, "\\,")}`,
-    `DESCRIPTION:${profile.name} will come measure and give you a written quote. Questions? ${profile.phone}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const esc = t => String(t).replace(/\\/g, "\\\\").replace(/[,;]/g, m => "\\" + m).replace(/\n/g, "\\n");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ContractorQuote Pro//Booking//EN", "BEGIN:VEVENT", `UID:${s.getTime()}-${Math.random().toString(36).slice(2)}@cqpro`, `DTSTAMP:${z(new Date())}`,
+    `DTSTART:${z(s)}`, `DTEND:${z(e)}`, `SUMMARY:${esc(`Free estimate - ${profile.name}`)}`, `LOCATION:${esc(address)}`,
+    `DESCRIPTION:${esc(`${profile.name} will come measure and give you a written quote. Questions? ${profile.phone}`)}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
   return URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
 }
 
@@ -126,70 +162,107 @@ function MonthCalendar({ days, selected, onPick }) {
 }
 
 // ---------- page ----------
+const ERRORS = {
+  time_taken: "Someone just booked that time. Please pick another one.",
+  time_unavailable: "That time isn't available anymore. Please pick another one.",
+  bad_name: "Check your name.", bad_phone: "Check the phone number: it needs 10 digits.", bad_address: "Check the street address.",
+  bad_email: "Check the email address.", bad_photos: "The photos are too large. Remove one and try again.", too_long: "Some of the text is too long. Shorten the notes and try again.",
+  bad_service: "That service isn't offered anymore. Please choose another one.",
+};
 export default function BookingPage() {
-  const profile = useMemo(mockProfile, []);
-  const days = useMemo(mockSlots, []);
+  const slug = decodeURIComponent(window.location.pathname.split("/")[2] || "").toLowerCase().trim();
+  const demo = slug === "demo";
+  const [cfg, setCfg] = useState(demo ? DEMO : null);
+  const [loadErr, setLoadErr] = useState(null);
   const [service, setService] = useState(null);
-  const [dayIdx, setDayIdx] = useState(null);
+  const [dayKey, setDayKey] = useState(null);
   const [time, setTime] = useState(null);
   const [f, setF] = useState({ name: "", phone: "", email: "", street: "", city: "", zip: "", notes: "" });
+  const [hp, setHp] = useState("");
   const [photos, setPhotos] = useState([]);
   const [tried, setTried] = useState(false);
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [sendErr, setSendErr] = useState("");
   const refs = { service: useRef(null), when: useRef(null), you: useRef(null) };
+
+  const load = useCallback(async () => {
+    if (demo) { setCfg({ ...DEMO }); return; }
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)) { setLoadErr("notfound"); return; }
+    try { const d = await rpc("get_booking_page", { p_slug: slug }); if (!d) { setLoadErr("notfound"); return; } setCfg(d); setLoadErr(null); }
+    catch (e) { setLoadErr("offline"); }
+  }, [slug, demo]);
+  useEffect(() => { load(); }, [load]);
+
+  const profile = useMemo(() => cfg && ({ name: cfg.business_name, phone: cfg.phone, area: cfg.area, owner: cfg.owner_name, about: cfg.about, visitMinutes: cfg.visit_minutes, state: cfg.state }), [cfg]);
+  const days = useMemo(() => (cfg ? buildDays(cfg) : []), [cfg]);
+  const services = useMemo(() => (cfg ? SERVICES.filter(s => (cfg.services || []).includes(s.id)) : []), [cfg]);
 
   useEffect(() => { // page look: light, scrollable (the app shell sets dark + no-scroll)
     document.body.style.background = "#FFFFFF"; document.body.style.overflow = "auto";
-    document.title = `Book a free estimate | ${profile.name}`;
+    document.title = profile && profile.name ? `Book a free estimate | ${profile.name}` : "Book a free estimate";
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", "#FFFFFF");
-  }, [profile.name]);
+  }, [profile]);
 
-  const day = dayIdx != null ? days[dayIdx] : null;
+  const dayIdx = days.findIndex(d => d.key === dayKey);
+  const day = dayIdx >= 0 ? days[dayIdx] : null;
+  const slot = day && time ? day.times.find(x => x.t === time && !x.taken) : null;
   const set = k => e => setF(v => ({ ...v, [k]: e.target.value }));
   const phoneOk = f.phone.replace(/\D/g, "").length >= 10;
-  const missing = !service ? "service" : !(day && time) ? "when" : (!f.name.trim() || !phoneOk || !f.street.trim()) ? "you" : null;
-  const address = [f.street.trim(), f.city.trim(), [profile.state, f.zip.trim()].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const missing = !service ? "service" : !slot ? "when" : (!f.name.trim() || !phoneOk || !f.street.trim()) ? "you" : null;
+  const address = profile ? [f.street.trim(), f.city.trim(), [profile.state, f.zip.trim()].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
 
-  const addPhotos = e => {
-    const files = Array.from(e.target.files || []).slice(0, 3 - photos.length);
-    files.forEach(file => { const r = new FileReader(); r.onload = () => setPhotos(p => p.length < 3 ? [...p, r.result] : p); r.readAsDataURL(file); });
-    e.target.value = "";
+  const addPhotos = async e => {
+    const files = Array.from(e.target.files || []).slice(0, 3 - photos.length); e.target.value = "";
+    for (const file of files) { const d = await compressPhoto(file); if (d) setPhotos(p => (p.length < 3 ? [...p, d] : p)); }
   };
 
   const submit = async () => {
-    setTried(true);
+    setTried(true); setSendErr("");
     if (missing) { refs[missing].current && refs[missing].current.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     setBusy(true);
-    await new Promise(r => setTimeout(r, 700)); // mock save
-    setBusy(false);
-    setDone({ service: SERVICES.find(s => s.id === service), slot: { date: day.date, t: time }, address });
-    window.scrollTo({ top: 0 });
+    try {
+      if (demo) await new Promise(r => setTimeout(r, 700));
+      else await rpc("book_appointment", { p_slug: slug, p_start: slot.at.toISOString(), p_service: service, p_name: f.name, p_phone: f.phone, p_email: f.email,
+        p_street: f.street, p_city: f.city, p_zip: f.zip, p_notes: f.notes, p_photos: photos.map((data, i) => ({ name: `photo${i + 1}.jpg`, data })), p_hp: hp });
+      setDone({ service: SERVICES.find(s => s.id === service), slot: { date: day.date, t: time, at: slot.at }, address });
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      const code = e.code || "";
+      if (code === "time_taken" || code === "time_unavailable") { setTime(null); await load(); refs.when.current && refs.when.current.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      setSendErr(ERRORS[code]
+        || (code === "too_many" ? `You already have visits booked. To change them, call or text ${profile.phone}.`
+        : code === "busy" ? `Online booking is busy right now. Please call or text ${profile.phone}.`
+        : code === "not_available" ? `Online booking was just turned off. Please call or text ${profile.phone}.`
+        : /fetch|network|load failed/i.test(e.message || "") ? "Couldn't reach the server. Check your connection and try again."
+        : `Something went wrong. Please try again, or call or text ${profile.phone}.`));
+    } finally { setBusy(false); }
   };
 
+  if (!cfg) return <Unavailable kind={loadErr} retry={() => { setLoadErr(null); load(); }} />;
   if (done) return <Confirmation profile={profile} done={done} name={f.name.trim().split(" ")[0]} />;
 
   return (
     <div className="bk">
       <style>{CSS}</style>
-      {PREVIEW && <div className="bk-preview">Preview: bookings on this page aren't saved yet.</div>}
+      {demo && <div className="bk-preview">Demo page: bookings here aren't saved.</div>}
       <Planks />
       <header className="bk-head">
         <div>
           <h1 className="bk-biz">{profile.name}</h1>
-          <p className="bk-tag">Free in-home floor estimate, {profile.area}</p>
+          <p className="bk-tag">Free in-home estimate{profile.area ? `, ${profile.area}` : ""}</p>
         </div>
-        <a className="bk-call" href={telHref(profile.phone)} aria-label={`Call ${profile.name}`}>
+        {profile.phone && <a className="bk-call" href={telHref(profile.phone)} aria-label={`Call ${profile.name}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
           Call
-        </a>
+        </a>}
       </header>
-      <p className="bk-about">{profile.about}<span className="bk-sig">{profile.owner}, owner</span></p>
+      {(profile.about || profile.owner) && <p className="bk-about">{profile.about}{profile.owner && <span className="bk-sig">{profile.owner}, owner</span>}</p>}
 
       <section ref={refs.service} className="bk-sec">
         <h2><span className="bk-n">1</span>What do you need?</h2>
         <div className="bk-opts" role="radiogroup" aria-label="Service">
-          {SERVICES.map(s => (
+          {services.map(s => (
             <button key={s.id} role="radio" aria-checked={service === s.id} className={"bk-opt" + (service === s.id ? " on" : "")} onClick={() => setService(s.id)}>
               <span className="bk-dot" />
               <span><b>{s.name}</b><small>{s.desc}</small></span>
@@ -202,13 +275,14 @@ export default function BookingPage() {
       <section ref={refs.when} className="bk-sec">
         <h2><span className="bk-n">2</span>When should I come by?</h2>
         <p className="bk-hint">Visits take about {profile.visitMinutes} minutes. Pick a day, then a time.</p>
-        <MonthCalendar days={days} selected={dayIdx} onPick={i => { setDayIdx(i); setTime(null); }} />
+        {days.length ? <MonthCalendar days={days} selected={dayIdx} onPick={i => { setDayKey(days[i].key); setTime(null); setSendErr(""); }} />
+          : <p className="bk-err" style={{ color: "var(--ink)" }}>No open times right now. Please call or text {profile.phone}.</p>}
         {day && (
           <>
           <p className="bk-timeshead">Open times on {fmtDay(day.date)}</p>
           <div className="bk-times" role="listbox" aria-label="Time">
             {day.times.map(x => (
-              <button key={x.t} disabled={x.taken} role="option" aria-selected={time === x.t} className={"bk-time" + (time === x.t ? " on" : "")} onClick={() => setTime(x.t)}>
+              <button key={x.t} disabled={x.taken} role="option" aria-selected={time === x.t} className={"bk-time" + (time === x.t ? " on" : "")} onClick={() => { setTime(x.t); setSendErr(""); }}>
                 {x.taken ? <s>{fmtTime(x.t)}</s> : fmtTime(x.t)}
               </button>
             ))}
@@ -221,18 +295,19 @@ export default function BookingPage() {
       <section ref={refs.you} className="bk-sec">
         <h2><span className="bk-n">3</span>Where's the job?</h2>
         <div className="bk-form">
-          <label className={tried && !f.name.trim() ? "bad" : ""}>Your name<input autoComplete="name" value={f.name} onChange={set("name")} /></label>
-          <label className={tried && !phoneOk ? "bad" : ""}>Phone<input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set("phone")} placeholder="So I can text you before I arrive" /></label>
-          <label><span>Email <em>optional</em></span><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" value={f.email} onChange={set("email")} /></label>
-          <label className={tried && !f.street.trim() ? "bad" : ""}>Street address<input autoComplete="street-address" value={f.street} onChange={set("street")} /></label>
+          <label className={tried && !f.name.trim() ? "bad" : ""}>Your name<input autoComplete="name" value={f.name} onChange={set("name")} maxLength={80} /></label>
+          <label className={tried && !phoneOk ? "bad" : ""}>Phone<input type="tel" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set("phone")} maxLength={20} placeholder="So I can text you before I arrive" /></label>
+          <label><span>Email <em>optional</em></span><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" value={f.email} onChange={set("email")} maxLength={120} /></label>
+          <label className={tried && !f.street.trim() ? "bad" : ""}>Street address<input autoComplete="street-address" value={f.street} onChange={set("street")} maxLength={120} /></label>
           <div className="bk-row">
-            <label>City<input autoComplete="address-level2" value={f.city} onChange={set("city")} /></label>
-            <label className="zip">ZIP<input inputMode="numeric" autoComplete="postal-code" value={f.zip} onChange={set("zip")} /></label>
+            <label>City<input autoComplete="address-level2" value={f.city} onChange={set("city")} maxLength={60} /></label>
+            <label className="zip">ZIP<input inputMode="numeric" autoComplete="postal-code" value={f.zip} onChange={set("zip")} maxLength={10} /></label>
           </div>
-          <label><span>Anything I should know? <em>optional</em></span><textarea rows={3} value={f.notes} onChange={set("notes")} placeholder="Rooms, square footage, pets, stairs, gate code…" /></label>
+          <label><span>Anything I should know? <em>optional</em></span><textarea rows={3} value={f.notes} onChange={set("notes")} maxLength={1000} placeholder="Rooms, square footage, pets, stairs, gate code…" /></label>
+          <div className="bk-hp" aria-hidden="true"><label>Company<input tabIndex={-1} autoComplete="off" value={hp} onChange={e => setHp(e.target.value)} /></label></div>
           <div className="bk-photos">
             {photos.map((p, i) => (
-              <div key={i} className="bk-ph"><img src={p} alt={`Floor photo ${i + 1}`} /><button aria-label="Remove photo" onClick={() => setPhotos(ph => ph.filter((_, j) => j !== i))}>×</button></div>
+              <div key={i} className="bk-ph"><img src={p} alt={`Photo ${i + 1}`} /><button aria-label="Remove photo" onClick={() => setPhotos(ph => ph.filter((_, j) => j !== i))}>×</button></div>
             ))}
             {photos.length < 3 && (
               <label className="bk-addph">
@@ -246,12 +321,29 @@ export default function BookingPage() {
         {tried && missing === "you" && <p className="bk-err">Add your name, a phone number and the job address.</p>}
       </section>
 
-      <p className="bk-or">Rather talk? <a href={telHref(profile.phone)}>Call</a> or <a href={smsHref(profile.phone)}>text</a> {profile.phone}</p>
+      {profile.phone && <p className="bk-or">Rather talk? <a href={telHref(profile.phone)}>Call</a> or <a href={smsHref(profile.phone)}>text</a> {profile.phone}</p>}
 
       <div className="bk-bar">
-        <div className="bk-sum">{day && time ? <><b>{fmtDay(day.date)}</b><span>at {fmtTime(time)}</span></> : <span>Free estimate, no obligation</span>}</div>
+        {sendErr && <div className="bk-senderr" role="alert">{sendErr}</div>}
+        <div className="bk-sum">{slot ? <><b>{fmtDay(day.date)}</b><span>at {fmtTime(time)}</span></> : <span>Free estimate, no obligation</span>}</div>
         <button className="bk-go" onClick={submit} disabled={busy}>{busy ? "Booking…" : "Book free estimate"}</button>
       </div>
+    </div>
+  );
+}
+
+function Unavailable({ kind, retry }) {
+  return (
+    <div className="bk bk-done">
+      <style>{CSS}</style>
+      <Planks rows={3} seed={7} height={64} />
+      {!kind ? <p className="bk-loading">Loading open times…</p> : (
+        <div className="bk-na">
+          <h1 className="bk-donehead">{kind === "notfound" ? "This booking page isn't available" : "Can't load this page"}</h1>
+          <p>{kind === "notfound" ? "Check the link, or contact the business directly to schedule a visit." : "Check your internet connection and try again."}</p>
+          {kind !== "notfound" && <button className="bk-go" onClick={retry}>Try again</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -290,6 +382,12 @@ const CSS = `
 .bk *{box-sizing:border-box}
 .bk button{font:inherit;color:inherit}
 .bk :focus-visible{outline:3px solid #2563EB;outline-offset:2px}
+.bk-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.bk-senderr{position:absolute;left:12px;right:12px;bottom:calc(100% + 8px);background:#FEF2F2;border:1.5px solid #FCA5A5;color:#991B1B;border-radius:12px;padding:10px 12px;font-size:15px;font-weight:500;box-shadow:0 6px 20px rgba(0,0,0,.08)}
+.bk-loading{text-align:center;color:var(--muted);margin-top:40px}
+.bk-na{max-width:520px;margin:30px auto 0;padding:0 20px;text-align:center}
+.bk-na p{color:var(--muted)}
+.bk-na .bk-go{margin-top:12px}
 .bk-preview{background:#FEF3C7;color:#78350F;font-size:14px;font-weight:500;text-align:center;padding:7px 12px}
 .bk-planks{position:relative;overflow:hidden;background:#9C6A3A;box-shadow:inset 0 -1px 0 rgba(0,0,0,.25)}
 .bk-plank{position:absolute;border-right:1.5px solid rgba(60,30,10,.5);border-bottom:1.5px solid rgba(60,30,10,.38);

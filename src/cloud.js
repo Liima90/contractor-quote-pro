@@ -7,8 +7,8 @@ import { createClient } from "@supabase/supabase-js";
 import { useEffect, useRef, useState, useCallback } from "react";
 
 // Public project settings. Safe to ship in the app: row-level security only lets each account reach its own data.
-export const SUPABASE_URL = "https://srrekmuglvgjpldxpper.supabase.co";
-export const SUPABASE_KEY = "sb_publishable_tEhyi8PZKDD3DHpQ13W_uw_kLqa65gu";
+import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC } from "./config.js";
+export { SUPABASE_URL, SUPABASE_KEY };
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_KEY);
 const BUCKET = "quote-photos";
 
@@ -399,17 +399,130 @@ export function useCloudSync(app) {
   function resetLocalData() {
     const a = ref.current; const fresh = FRESH();
     Object.keys(S).forEach(k => delete S[k]); Object.assign(S, fresh); saveS();
-    ls.del("cqp_last_sync"); storedPhotos.clear(); photoClear().catch(() => {});
+    ls.del("cqp_last_sync"); ls.del("cqp_appts"); storedPhotos.clear(); photoClear().catch(() => {});
     const p = a.mergePricing({}); const c = { ...a.emptyCompany };
     remoteObjs.current.add(p); remoteObjs.current.add(c); prevProfile.current = { p, c }; prevQuotes.current = [];
     a.setQuotes([]); a.setPricing(p); a.setCompany(c);
   }
 
   const signOut = useCallback(async () => {
+    try { await Promise.race([disablePush(), new Promise(r => setTimeout(r, 2500))]); } catch (e) {} // this device stops getting this account's notifications
     try { await supabase.auth.signOut({ scope: "local" }); } catch (e) {}
     resetLocalData(); setUser(null); setStatus({ state: "idle", last: null, pending: 0, error: null });
     // eslint-disable-next-line
   }, []);
 
   return { enabled: cloudEnabled, user, authReady, recovery, endRecovery: () => setRecovery(false), status, syncNow: () => schedule(0), signOut };
+}
+
+
+// ---------- online booking: appointments + booking page settings ----------
+const slimAppt = a => ({ ...a, photos: [], photoCount: Array.isArray(a.photos) ? a.photos.length : 0 });
+export function useAppointments(user) {
+  const [list, setList] = useState(() => ls.get("cqp_appts", []));
+  const [state, setState] = useState({ loading: false, error: null, loadedAt: null });
+  const userRef = useRef(user); userRef.current = user;
+  const refresh = useCallback(async () => {
+    const u = userRef.current; if (!cloudEnabled || !u) return;
+    setState(s => ({ ...s, loading: true }));
+    const since = new Date(Date.now() - 60 * 86400000).toISOString();
+    const { data, error } = await supabase.from("appointments").select("*").eq("user_id", u.id).gte("start_at", since).order("start_at", { ascending: true });
+    if (error) { setState(s => ({ ...s, loading: false, error: /fetch|network|load failed/i.test(error.message || "") ? "offline" : error.message })); return; }
+    setList(data); ls.set("cqp_appts", data.map(slimAppt));
+    setState({ loading: false, error: null, loadedAt: Date.now() });
+  }, []);
+  useEffect(() => {
+    if (!user) { setList([]); return; }
+    refresh();
+    const onVis = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVis); window.addEventListener("online", refresh);
+    const iv = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 60000);
+    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("online", refresh); clearInterval(iv); };
+  }, [user, refresh]);
+  const update = useCallback(async (id, patch) => {
+    setList(l => l.map(a => (a.id === id ? { ...a, ...patch } : a)));
+    const { error } = await supabase.from("appointments").update(patch).eq("id", id);
+    if (error) { refresh(); return friendly(error); }
+    setList(l => { ls.set("cqp_appts", l.map(slimAppt)); return l; });
+    return null;
+  }, [refresh]);
+  const markSeen = useCallback(async () => {
+    const u = userRef.current; if (!cloudEnabled || !u) return;
+    setList(l => l.some(a => !a.seen) ? l.map(a => ({ ...a, seen: true })) : l);
+    await supabase.from("appointments").update({ seen: true }).eq("user_id", u.id).eq("seen", false);
+  }, []);
+  const unseen = list.filter(a => !a.seen && a.status !== "cancelled" && Date.parse(a.start_at) > Date.now() - 86400000).length;
+  return { list, ...state, refresh, update, markSeen, unseen };
+}
+
+export async function loadBookingProfile(userId) {
+  const { data, error } = await supabase.from("booking_profiles").select("*").eq("user_id", userId).maybeSingle();
+  if (error) return { error: friendly(error) };
+  return { profile: data };
+}
+export async function saveBookingProfile(userId, profile) {
+  const row = { ...profile, user_id: userId }; delete row.updated_at; delete row.calendar_token;
+  const { data, error } = await supabase.from("booking_profiles").upsert(row, { onConflict: "user_id" }).select("*").single();
+  if (error) {
+    if (/duplicate key|unique/i.test(error.message || "")) return { error: "That link is already taken. Try another one." };
+    if (/check constraint.*slug|booking_profiles_slug_check/i.test(error.message || "")) return { error: "Use 3–40 lowercase letters, numbers or dashes for the link." };
+    return { error: friendly(error) };
+  }
+  return { profile: data };
+}
+
+
+// ---------- phone notifications (web push) ----------
+const b64ToU8 = str => { const pad = "=".repeat((4 - (str.length % 4)) % 4); const bin = atob((str + pad).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(bin, c => c.charCodeAt(0)); };
+const sameKey = (buf, str) => { try { const a = new Uint8Array(buf), b = b64ToU8(str); return a.length === b.length && a.every((x, i) => x === b[i]); } catch (e) { return false; } };
+export function pushInfo() {
+  const ua = navigator.userAgent || "";
+  const ios = /iP(hone|ad|od)/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return { supported, ios, standalone, permission: supported ? Notification.permission : "unsupported" };
+}
+const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, rej) => setTimeout(() => rej(new Error("The app is still loading. Try again in a moment.")), 8000))]);
+const deviceName = () => { const u = navigator.userAgent || ""; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Windows/.test(u) ? "Windows PC" : /Mac/.test(u) ? (navigator.maxTouchPoints > 1 ? "iPad" : "Mac") : "Browser"; };
+async function saveSub(sub) {
+  const { data } = await supabase.auth.getSession(); const u = data && data.session && data.session.user; if (!u) return "Sign in first.";
+  const j = sub.toJSON();
+  const { error } = await supabase.from("push_subscriptions").upsert({ user_id: u.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device: deviceName() }, { onConflict: "user_id,endpoint" });
+  return error ? friendly(error) : null;
+}
+export async function pushIsOn() {
+  try { const i = pushInfo(); if (!i.supported || i.permission !== "granted") return false; const reg = await swReady(); return !!(await reg.pushManager.getSubscription()); } catch (e) { return false; }
+}
+// Must be called straight from a tap: iPhone only shows the permission prompt for a user action.
+export async function enablePush() {
+  const i = pushInfo();
+  if (!i.supported) return { error: i.ios && !i.standalone ? "ios_browser" : "unsupported" };
+  let perm = Notification.permission;
+  if (perm === "default") { try { perm = await Notification.requestPermission(); } catch (e) { perm = "denied"; } }
+  if (perm !== "granted") return { error: "denied" };
+  try {
+    const reg = await swReady();
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey && !sameKey(sub.options.applicationServerKey, VAPID_PUBLIC)) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC) });
+    const err = await saveSub(sub);
+    return err ? { error: err } : { ok: true };
+  } catch (e) { return { error: (e && e.message) || "Couldn't turn on notifications." }; }
+}
+// On app open: keep this device registered (the address Apple/Google give a device can change).
+export async function refreshPush() {
+  try { if (!(await pushIsOn())) return; const reg = await swReady(); const sub = await reg.pushManager.getSubscription(); if (sub) await saveSub(sub); } catch (e) {}
+}
+export async function disablePush() {
+  try {
+    const i = pushInfo(); if (!i.supported) return;
+    const reg = await swReady(); const sub = await reg.pushManager.getSubscription(); if (!sub) return;
+    const { data } = await supabase.auth.getSession(); const u = data && data.session && data.session.user;
+    if (u) await supabase.from("push_subscriptions").delete().eq("user_id", u.id).eq("endpoint", sub.endpoint);
+    await sub.unsubscribe();
+  } catch (e) {}
+}
+export async function sendTestPush() {
+  const { data, error } = await supabase.rpc("send_test_push");
+  return error ? { error: friendly(error) } : { count: data };
 }

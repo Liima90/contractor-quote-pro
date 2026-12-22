@@ -1,10 +1,19 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { useCloudSync, loadQuotesLocal, signIn, signUp, sendReset, setNewPassword } from "./cloud.js";
+import { useCloudSync, loadQuotesLocal, signIn, signUp, sendReset, setNewPassword, useAppointments, loadBookingProfile, saveBookingProfile, pushInfo, pushIsOn, enablePush, disablePush, refreshPush, sendTestPush } from "./cloud.js";
+import { APP_URL } from "./config.js";
 
 // Professional SVG Icon System
 const ICON_PATHS = {
   pencil:"M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z",
   cloud:"M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z",
+  bell:"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
+  calendar:"M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+  phone:"M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z",
+  message:"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  mappin:"M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  link:"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+  copy:"M20 9h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
+  external:"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3",
   user:"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   wood:"M3 3h7v4H3zM14 3h7v4h-7zM3 10h7v4H3zM14 10h7v4h-7zM3 17h7v4H3zM14 17h7v4h-7z",
   hammer:"M15.7 3.3a1 1 0 0 1 1.4 0l3.6 3.6a1 1 0 0 1 0 1.4l-3.2 3.2-5-5 3.2-3.2zM11.1 8.1l-7.8 7.8a2 2 0 0 0 0 2.8l1 1a2 2 0 0 0 2.8 0l7.8-7.8-3.8-3.8z",
@@ -124,9 +133,32 @@ export default function App() {
   const cloud = useCloudSync({quotes,setQuotes,pricing,setPricing,company,setCompany,mergePricing,emptyCompany:EMPTY_COMPANY,
     profileIsDefault:()=>JSON.stringify(pricing)===JSON.stringify(DEFAULT_PRICING)&&!(company&&company.name)});
 
+  const appts = useAppointments(cloud.user);
+  const [prefill,setPrefill] = useState(null);   // customer info carried from an appointment into a new quote
+  const [fromAppt,setFromAppt] = useState(null);
   const navigate = (to) => { setPrevScreen(screen); setScreen(to); };
+  useEffect(()=>{ if(!["sanding","installing","combo","painting"].includes(screen)){ setPrefill(null); setFromAppt(null); } },[screen]);
+  const quoteFromAppointment = (a, service) => {
+    const d=new Date(a.start_at); const pad=n=>String(n).padStart(2,"0");
+    const day=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; const nid=Date.now().toString();
+    setPrefill({ service, customerName:a.customer_name, customerPhone:a.customer_phone, customerEmail:a.customer_email, jobAddress:a.street, city:a.city, state:a.state, zip:a.zip,
+      notes:a.notes, jobDate:day, validUntil:addDays(day,30), photos:(a.photos||[]).map((ph,i)=>({id:`${nid}_a${i}`,data:ph.data,name:ph.name||`photo${i+1}.jpg`})), sharePhotos:false });
+    setFromAppt(a.id); setPrevScreen("schedule"); setScreen(service);
+  };
   // After signing out, the next person starts on the home screen
   useEffect(()=>{ if(cloud.enabled && !cloud.user){ setScreen("home"); setPrevScreen(null); setSelId(null); setPrintQ(null); setEditQ(null); } },[cloud.user]);
+  // Phone notifications: keep this device registered, open Schedule from a notification, number on the app icon
+  useEffect(()=>{ if(cloud.user) refreshPush(); },[cloud.user]);
+  const apptsRef=useRef(appts); apptsRef.current=appts;
+  useEffect(()=>{
+    const toSchedule=()=>{ setPrevScreen("home"); setScreen("schedule"); apptsRef.current.refresh(); };
+    const fromHash=()=>{ if(window.location.hash==="#schedule"){ history.replaceState(null,"",window.location.pathname+window.location.search); toSchedule(); } };
+    const onMsg=e=>{ const d=(e&&e.data)||{}; if(d.type==="cqp-open") toSchedule(); else if(d.type==="cqp-push") apptsRef.current.refresh(); };
+    fromHash(); window.addEventListener("hashchange",fromHash);
+    const sw="serviceWorker" in navigator?navigator.serviceWorker:null; if(sw) sw.addEventListener("message",onMsg);
+    return ()=>{ window.removeEventListener("hashchange",fromHash); if(sw) sw.removeEventListener("message",onMsg); };
+  },[]);
+  useEffect(()=>{ try{ const r=appts.unseen>0?(navigator.setAppBadge&&navigator.setAppBadge(appts.unseen)):(navigator.clearAppBadge&&navigator.clearAppBadge()); if(r&&r.catch) r.catch(()=>{}); }catch(e){} },[appts.unseen]);
   const goBack = () => {
     if(screen==="detail") { navigate("quotes"); return; }
     if(prevScreen && prevScreen !== screen) { const p=prevScreen; setPrevScreen(null); setScreen(p); return; }
@@ -134,6 +166,7 @@ export default function App() {
   };
 
   const saveQuote = q => {
+    if(fromAppt){ appts.update(fromAppt,{quote_id:q.id,status:"done"}); }
     setQuotes(prev => prev.find(x=>x.id===q.id) ? prev.map(x=>x.id===q.id?q:x) : [q,...prev]);
     setSelId(q.id); navigate("detail");
   };
@@ -157,21 +190,23 @@ export default function App() {
 
   if(printQ) return <PrintView quote={printQ} company={company} autoPrint={autoPrint} onClose={()=>{setPrintQ(null);setAutoPrint(false);}}/>;
 
-  const curNav = ["sanding","installing","combo","painting","edit"].includes(screen)?"home":screen==="detail"?"quotes":screen;
+  const curNav = ["sanding","installing","combo","painting","edit"].includes(screen)?(fromAppt?"schedule":"home"):screen==="detail"?"quotes":screen==="booking"?"schedule":screen;
 
   const screens = (<>
         {screen==="home"      && <HomeScreen setScreen={navigate}/>}
-        {screen==="sanding"   && <QuoteForm service="sanding"    pricing={pricing.sanding}    quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="installing"&& <QuoteForm service="installing" pricing={pricing.installing} quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="combo"     && <QuoteForm service="combo"      pricing={pricing.combo}      quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="painting"  && <QuoteForm service="painting"   pricing={pricing.painting}   quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="sanding"   && <QuoteForm prefill={prefill&&prefill.service==="sanding"?prefill:null} service="sanding"    pricing={pricing.sanding}    quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="installing"&& <QuoteForm prefill={prefill&&prefill.service==="installing"?prefill:null} service="installing" pricing={pricing.installing} quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="combo"     && <QuoteForm prefill={prefill&&prefill.service==="combo"?prefill:null} service="combo"      pricing={pricing.combo}      quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="painting"  && <QuoteForm prefill={prefill&&prefill.service==="painting"?prefill:null} service="painting"   pricing={pricing.painting}   quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
         {screen==="edit"      && editQ && <QuoteForm service={editQ.service} pricing={pricing[editQ.service]} quotes={quotes} onSave={saveQuote} onBack={goBack} editQuote={editQ}/>}
+        {screen==="schedule"  && <AppointmentsScreen appts={appts} user={cloud.user} quotes={quotes} onCreateQuote={quoteFromAppointment} onOpenQuote={id=>{setSelId(id);navigate("detail");}} onOpenBooking={()=>navigate("booking")}/>}
+        {screen==="booking"   && <BookingSettingsScreen user={cloud.user} company={company} onBack={goBack}/>}
         {screen==="quotes"    && <DashboardScreen quotes={quotes} onSelect={id=>{setSelId(id);navigate("detail");}} onDup={dupQuote} onStatus={updateStatus} onDelete={deleteQuote}/>}
         {screen==="detail"    && selQuote && <DetailScreen quote={selQuote} onPrint={()=>{setAutoPrint(true);setPrintQ(selQuote);}} onShare={()=>{setAutoPrint(false);setPrintQ(selQuote);}} onStatus={updateStatus} onDup={dupQuote} onEdit={editQuote} onUpdateQuote={updateQuoteInPlace}/>}
-        {screen==="settings"  && <SettingsScreen pricing={pricing} setPricing={setPricing} company={company} setCompany={setCompany} cloud={cloud}/>}
+        {screen==="settings"  && <SettingsScreen pricing={pricing} setPricing={setPricing} company={company} setCompany={setCompany} cloud={cloud} onOpenBooking={()=>navigate("booking")}/>}
   </>);
-  const TITLES = {home:"New Quote",sanding:"New Sanding Quote",installing:"New Installing Quote",combo:"New Install & Sand Quote",painting:"New Painting Quote",edit:"Edit Quote",quotes:"Quotes",detail:selQuote?selQuote.quoteNumber:"Quote",settings:"Settings"};
-  const NAV = [{id:"home",icon:"home",label:"New Quote"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"settings",icon:"gear",label:"Settings"}];
+  const TITLES = {home:"New Quote",sanding:"New Sanding Quote",installing:"New Installing Quote",combo:"New Install & Sand Quote",painting:"New Painting Quote",edit:"Edit Quote",quotes:"Quotes",schedule:"Schedule",booking:"Booking Page",detail:selQuote?selQuote.quoteNumber:"Quote",settings:"Settings"};
+  const NAV = [{id:"home",icon:"home",label:"New Quote"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"schedule",icon:"calendar",label:"Schedule"},{id:"settings",icon:"gear",label:"Settings"}];
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 
   // One tree for both layouts, so switching (window resize, iPad rotation) never wipes a half-filled form
@@ -187,6 +222,7 @@ export default function App() {
           <button key={i.id} onClick={()=>navigate(i.id)} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"11px 12px",marginBottom:4,borderRadius:10,border:"none",cursor:"pointer",textAlign:"left",background:on?"#F9731618":"transparent",color:on?"#F97316":"#9BA3AE",fontSize:14,fontWeight:on?700:600}}>
             <Icon name={i.icon} size={20} color={on?"#F97316":"#7D8590"}/>
             <span style={{flex:1}}>{i.label}</span>
+            {i.id==="schedule"&&appts.unseen>0&&<span style={{fontSize:11,fontWeight:700,color:"#fff",background:"#F97316",borderRadius:10,padding:"1px 8px"}}>{appts.unseen}</span>}
             {i.id==="quotes"&&quotes.length>0&&<span style={{fontSize:11,fontWeight:700,color:on?"#F97316":"#7D8590",background:on?"#F9731622":"#21262D",borderRadius:10,padding:"1px 8px"}}>{quotes.length}</span>}
           </button>
         );})}
@@ -203,7 +239,7 @@ export default function App() {
       <div style={desk?{flex:1,minWidth:0,display:"flex",flexDirection:"column"}:{display:"contents"}}>
         <header style={desk?{display:"flex",alignItems:"center",gap:14,padding:"0 28px",height:58,flexShrink:0,background:"#0D1117",borderBottom:"1px solid #21262D"}:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",background:"#161B22",borderBottom:"1px solid #21262D",flexShrink:0,zIndex:10}}>
           {desk?<>
-          {!["home","quotes","settings"].includes(screen)&&<>
+          {!["home","quotes","schedule","settings"].includes(screen)&&<>
             <button onClick={goBack} style={{background:"none",border:"none",color:"#F97316",fontSize:14,fontWeight:700,cursor:"pointer",padding:0}}>← Back</button>
             <span style={{width:1,height:18,background:"#30363D"}}/>
           </>}
@@ -229,8 +265,9 @@ export default function App() {
       {!desk&&(<>
       {/* Bottom Nav */}
       <nav style={{display:"flex",justifyContent:"space-around",padding:"8px 0 16px",background:"#161B22",borderTop:"1px solid #21262D",position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,zIndex:20}}>
-        {[{id:"home",icon:"home",label:"Home"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"settings",icon:"gear",label:"Settings"}].map(i=>(
-          <button key={i.id} onClick={()=>navigate(i.id)} style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2,background:"none",border:"none",padding:"4px 24px",cursor:"pointer"}}>
+        {[{id:"home",icon:"home",label:"Home"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"schedule",icon:"calendar",label:"Schedule"},{id:"settings",icon:"gear",label:"Settings"}].map(i=>(
+          <button key={i.id} onClick={()=>navigate(i.id)} style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2,background:"none",border:"none",padding:"4px 14px",cursor:"pointer",position:"relative"}}>
+            {i.id==="schedule"&&appts.unseen>0&&<span style={{position:"absolute",top:0,right:8,minWidth:17,height:17,borderRadius:9,background:"#F97316",color:"#fff",fontSize:10,fontWeight:800,display:"grid",placeItems:"center",padding:"0 4px"}}>{appts.unseen}</span>}
             <Icon name={i.icon} size={22} color={curNav===i.id?"#F97316":"#7D8590"}/>
             <span style={{fontSize:10,fontWeight:700,color:curNav===i.id?"#F97316":"#7D8590",letterSpacing:"0.3px"}}>{i.label}</span>
           </button>
@@ -274,9 +311,9 @@ function HomeScreen({setScreen}) {
   );
 }
 
-function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote}) {
+function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
   const p=pricing; const ac=SVC_COLORS[service];
-  const eq=editQuote||{}; const efd=eq._formData||{};
+  const eq=editQuote||prefill||{}; const efd=eq._formData||{};
   const desk=useIsDesktop();
   const inp = {width:"100%",padding:"11px 12px",background:"#0D1117",border:"1px solid #30363D",borderRadius:10,color:"#E6EDF3",fontSize:14,outline:"none",boxSizing:"border-box"};
   const card = {background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:14};
@@ -1247,7 +1284,7 @@ function PrintView({quote,company,autoPrint,onClose}) {
   );
 }
 
-function SettingsScreen({pricing,setPricing,company,setCompany,cloud}) {
+function SettingsScreen({pricing,setPricing,company,setCompany,cloud,onOpenBooking}) {
   const [local,setLocal]=useState(pricing); const [tab,setTab]=useState("sanding"); const [saved,setSaved]=useState(false);
   const desk=useIsDesktop();
   const [localCo,setLocalCo]=useState(company); const [coSaved,setCoSaved]=useState(false);
@@ -1267,6 +1304,13 @@ function SettingsScreen({pricing,setPricing,company,setCompany,cloud}) {
     <div style={{padding:16}}>
       <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:24,alignItems:"start"}:undefined}><div>
       {cloud&&cloud.enabled&&cloud.user&&<AccountCard cloud={cloud}/>}
+      {cloud&&cloud.enabled&&cloud.user&&onOpenBooking&&(
+        <button onClick={onOpenBooking} style={{display:"flex",alignItems:"center",gap:12,width:"100%",textAlign:"left",background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:22,cursor:"pointer",color:"#E6EDF3"}}>
+          <span style={{width:38,height:38,borderRadius:10,background:"#F9731618",display:"grid",placeItems:"center"}}><Icon name="calendar" size={20} color="#F97316"/></span>
+          <span style={{flex:1}}><span style={{display:"block",fontSize:14,fontWeight:700}}>Online booking page</span><span style={{display:"block",fontSize:12,color:"#7D8590",marginTop:2}}>Your link and QR code, hours, days off and services</span></span>
+          <span style={{color:"#7D8590",fontSize:20}}>›</span>
+        </button>
+      )}
       {/* Company Profile Section */}
       <div style={{fontSize:11,fontWeight:700,color:"#F97316",letterSpacing:"1px",marginBottom:10}}><Icon name="building" size={14} color="#F97316" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> MY COMPANY</div>
       <p style={{fontSize:12,color:"#7D8590",marginTop:0,marginBottom:10}}>Your company info will appear on printed quotes instead of "ContractorQuote Pro".</p>
@@ -1458,5 +1502,372 @@ function NewPasswordScreen({onDone}) {
         </>}
       </form>
     </AuthShell>
+  );
+}
+
+// ---------- Online booking: Schedule (appointments) ----------
+const BOOK_SERVICES = [
+  { id: "sanding", label: "Sand & refinish" },
+  { id: "installing", label: "Install new hardwood" },
+  { id: "combo", label: "Install & sand" },
+  { id: "painting", label: "Painting" },
+  { id: "other", label: "Not sure yet" },
+];
+const bookSvcLabel = id => (BOOK_SERVICES.find(s => s.id === id) || { label: id }).label;
+const bookingLink = slug => `${APP_URL}/book/${slug}`;
+const apptAddress = a => [a.street, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+const timeOf = iso => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+function dayLabel(iso) {
+  const d = new Date(iso); const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - t) / 86400000);
+  if (diff === 0) return "Today"; if (diff === 1) return "Tomorrow"; if (diff === -1) return "Yesterday";
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+}
+async function shareOrCopy(url, title) {
+  try { if (navigator.share) { await navigator.share({ title, url }); return "shared"; } } catch (e) { if (e && e.name === "AbortError") return null; }
+  try { await navigator.clipboard.writeText(url); return "copied"; } catch (e) { return null; }
+}
+
+function LinkBar({ slug, enabled }) {
+  const [msg, setMsg] = useState("");
+  const url = bookingLink(slug);
+  const flash = m => { setMsg(m); setTimeout(() => setMsg(""), 2000); };
+  return (
+    <div style={{ background: "#161B22", border: "1px solid #21262D", borderRadius: 14, padding: 12, marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <Icon name="link" size={16} color={enabled ? "#F97316" : "#7D8590"} />
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: "#E6EDF3", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{url.replace(/^https:\/\//, "")}</span>
+      </div>
+      {!enabled && <div style={{ fontSize: 12, color: "#FBBF24", marginTop: 6 }}>Your booking page is off. Customers can't book until you turn it on.</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button onClick={async () => { try { await navigator.clipboard.writeText(url); flash("Link copied"); } catch (e) { flash("Couldn't copy"); } }} style={chipBtn}><Icon name="copy" size={14} color="#E6EDF3" /> Copy</button>
+        <button onClick={async () => { const r = await shareOrCopy(url, "Book a free estimate"); if (r === "copied") flash("Link copied"); }} style={chipBtn}><Icon name="share" size={14} color="#E6EDF3" /> Share</button>
+        <a href={url} target="_blank" rel="noreferrer" style={{ ...chipBtn, textDecoration: "none" }}><Icon name="external" size={14} color="#E6EDF3" /> Open</a>
+      </div>
+      {msg && <div style={{ fontSize: 12, color: "#4ADE80", marginTop: 8 }}>{msg}</div>}
+    </div>
+  );
+}
+const chipBtn = { flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "9px 6px", borderRadius: 10, background: "#21262D", border: "1px solid #30363D", color: "#E6EDF3", fontSize: 13, fontWeight: 600, cursor: "pointer" };
+
+function AppointmentCard({ a, isNew, quotes, onCreateQuote, onOpenQuote, onCancel, onRestore }) {
+  const [pick, setPick] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [lb, setLb] = useState(-1);
+  const cancelled = a.status === "cancelled";
+  const quote = a.quote_id && quotes.find(q => q.id === a.quote_id);
+  const addr = apptAddress(a);
+  const tel = String(a.customer_phone || "").replace(/[^0-9+]/g, "");
+  const past = Date.parse(a.end_at) < Date.now();
+  const btn = { display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 8px", borderRadius: 10, background: "#21262D", border: "1px solid #30363D", color: "#E6EDF3", fontSize: 13, fontWeight: 600, textDecoration: "none", cursor: "pointer", flex: 1 };
+  const start = svc => { setPick(false); onCreateQuote(a, svc); };
+  return (
+    <div style={{ background: "#161B22", border: `1px solid ${isNew ? "#F9731688" : "#21262D"}`, borderRadius: 14, padding: 14, marginBottom: 10, opacity: cancelled ? 0.6 : 1 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ fontSize: 20, fontWeight: 800, color: cancelled ? "#7D8590" : "#fff", textDecoration: cancelled ? "line-through" : "none" }}>{timeOf(a.start_at)}</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          {isNew && !cancelled && <span style={pill("#F97316")}>NEW</span>}
+          {cancelled && <span style={pill("#7D8590")}>CANCELLED</span>}
+          {quote && <span style={pill("#4ADE80")}>QUOTE {quote.quoteNumber}</span>}
+        </div>
+      </div>
+      <div style={{ fontSize: 16, fontWeight: 700, color: "#E6EDF3", marginTop: 4 }}>{a.customer_name}</div>
+      <div style={{ fontSize: 13, color: "#F97316", fontWeight: 600, marginTop: 1 }}>{bookSvcLabel(a.service)}</div>
+      {addr && <a href={`https://maps.apple.com/?q=${encodeURIComponent(addr)}`} target="_blank" rel="noreferrer" style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 8, color: "#C9D1D9", fontSize: 13, textDecoration: "none" }}><Icon name="mappin" size={15} color="#7D8590" style={{ marginTop: 1 }} /><span style={{ textDecoration: "underline", textDecorationColor: "#30363D" }}>{addr}</span></a>}
+      {a.customer_email && <div style={{ fontSize: 12, color: "#7D8590", marginTop: 4 }}>{a.customer_email}</div>}
+      {a.notes && <div style={{ fontSize: 13, color: "#C9D1D9", background: "#0D1117", border: "1px solid #21262D", borderRadius: 10, padding: "8px 10px", marginTop: 8, whiteSpace: "pre-wrap" }}>{a.notes}</div>}
+      {Array.isArray(a.photos) && a.photos.length > 0 && (
+        <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+          {a.photos.map((ph, i) => <img key={i} src={ph.data} alt={`Customer photo ${i + 1}`} onClick={() => setLb(i)} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: "1px solid #30363D", cursor: "pointer" }} />)}
+        </div>
+      )}
+      {!Array.isArray(a.photos) || (a.photos.length === 0 && a.photoCount > 0) ? (a.photoCount > 0 && <div style={{ fontSize: 12, color: "#7D8590", marginTop: 6 }}>{a.photoCount} photo{a.photoCount > 1 ? "s" : ""} (connect to the internet to see them)</div>) : null}
+      {!cancelled && (
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <a href={`tel:${tel}`} style={btn}><Icon name="phone" size={14} color="#E6EDF3" /> Call</a>
+          <a href={`sms:${tel}`} style={btn}><Icon name="message" size={14} color="#E6EDF3" /> Text</a>
+          {addr && <a href={`https://maps.apple.com/?daddr=${encodeURIComponent(addr)}`} target="_blank" rel="noreferrer" style={btn}><Icon name="mappin" size={14} color="#E6EDF3" /> Directions</a>}
+        </div>
+      )}
+      {!cancelled && (quote
+        ? <button onClick={() => onOpenQuote(quote.id)} style={{ width: "100%", marginTop: 8, padding: 12, borderRadius: 10, border: "1px solid #16A34A88", background: "#0a2010", color: "#4ADE80", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Open Quote {quote.quoteNumber}</button>
+        : <button onClick={() => (a.service === "other" ? setPick(p => !p) : start(a.service))} style={{ width: "100%", marginTop: 8, padding: 12, borderRadius: 10, border: "none", background: "linear-gradient(135deg,#F97316,#F97316bb)", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Create Quote</button>)}
+      {pick && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
+          {["sanding", "installing", "combo", "painting"].map(svc => <button key={svc} onClick={() => start(svc)} style={{ ...btn, borderColor: SVC_COLORS[svc] + "88", color: SVC_COLORS[svc] }}>{SVC_NAMES[svc]}</button>)}
+        </div>
+      )}
+      {!cancelled && !past && !quote && !confirmCancel && <button onClick={() => setConfirmCancel(true)} style={{ background: "none", border: "none", color: "#F87171", fontSize: 12, fontWeight: 600, marginTop: 10, padding: 0, cursor: "pointer" }}>Cancel visit</button>}
+      {confirmCancel && (
+        <div style={{ marginTop: 10, background: "#2a0f0f", border: "1px solid #F8717155", borderRadius: 10, padding: 10 }}>
+          <div style={{ fontSize: 12, color: "#FCA5A5" }}>Cancel this visit? The time opens up again on your booking page. Remember to let {a.customer_name.split(" ")[0]} know.</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button onClick={() => setConfirmCancel(false)} style={btn}>Keep visit</button>
+            <button onClick={() => { setConfirmCancel(false); onCancel(a); }} style={{ ...btn, background: "#7f1d1d", borderColor: "#7f1d1d" }}>Cancel visit</button>
+          </div>
+        </div>
+      )}
+      {cancelled && !past && <button onClick={() => onRestore(a)} style={{ background: "none", border: "none", color: "#7D8590", fontSize: 12, fontWeight: 600, marginTop: 8, padding: 0, cursor: "pointer", textDecoration: "underline" }}>Restore visit</button>}
+      {lb >= 0 && <PhotoLightbox photos={a.photos} index={lb} onClose={() => setLb(-1)} onNav={i => setLb(i)} />}
+    </div>
+  );
+}
+const pill = c => ({ fontSize: 10, fontWeight: 800, letterSpacing: "0.5px", color: c, background: c + "1f", border: `1px solid ${c}55`, borderRadius: 20, padding: "2px 8px", whiteSpace: "nowrap" });
+
+function AppointmentsScreen({ appts, user, quotes, onCreateQuote, onOpenQuote, onOpenBooking }) {
+  const desk = useIsDesktop();
+  const [profile, setProfile] = useState(() => loadData("cqp_booking", null));
+  const [profErr, setProfErr] = useState(null);
+  const [showPast, setShowPast] = useState(false);
+  const [newIds] = useState(() => new Set(appts.list.filter(a => !a.seen).map(a => a.id)));
+  const [actionErr, setActionErr] = useState("");
+  useEffect(() => { if (user) loadBookingProfile(user.id).then(r => { if (r.error) { setProfErr(r.error); return; } setProfile(r.profile); saveData("cqp_booking", r.profile); }); }, [user]);
+  useEffect(() => { appts.refresh(); }, []);
+  useEffect(() => { if (appts.unseen > 0) { const t = setTimeout(() => appts.markSeen(), 1500); return () => clearTimeout(t); } }, [appts.unseen]);
+  const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+  const upcoming = appts.list.filter(a => a.status !== "cancelled" && Date.parse(a.end_at) >= startToday.getTime()).sort((x, y) => Date.parse(x.start_at) - Date.parse(y.start_at));
+  const others = appts.list.filter(a => !upcoming.includes(a)).sort((x, y) => Date.parse(y.start_at) - Date.parse(x.start_at));
+  const groups = []; upcoming.forEach(a => { const k = dayLabel(a.start_at); const g = groups.find(x => x.k === k); if (g) g.items.push(a); else groups.push({ k, items: [a] }); });
+  const act = async (a, patch) => { const e = await appts.update(a.id, patch); setActionErr(e || ""); };
+  const card = a => <AppointmentCard key={a.id} a={a} isNew={newIds.has(a.id) || !a.seen} quotes={quotes} onCreateQuote={onCreateQuote} onOpenQuote={onOpenQuote} onCancel={x => act(x, { status: "cancelled" })} onRestore={x => act(x, { status: "new" })} />;
+  return (
+    <div style={{ padding: 16, maxWidth: desk ? 1100 : "none", margin: "0 auto" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+        <div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: "#fff" }}>Schedule</div>
+          <div style={{ fontSize: 12, color: "#7D8590" }}>Visits customers booked on your page</div>
+        </div>
+        <button onClick={onOpenBooking} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#21262D", border: "1px solid #30363D", color: "#E6EDF3", borderRadius: 10, padding: "8px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}><Icon name="gear" size={15} color="#E6EDF3" /> Booking page</button>
+      </div>
+      {profile && <NotificationsCard compact />}
+      {profile ? <LinkBar slug={profile.slug} enabled={profile.enabled} /> : !profErr && (
+        <div style={{ background: "linear-gradient(135deg,#F9731614,#161B22)", border: "1px solid #F9731644", borderRadius: 14, padding: 16, marginBottom: 16 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#fff" }}>Let customers book a visit online</div>
+          <div style={{ fontSize: 13, color: "#9BA3AE", marginTop: 4 }}>Set your hours once. Customers pick a free time from your link or QR code, and the visit shows up here.</div>
+          <button onClick={onOpenBooking} style={{ marginTop: 12, padding: "11px 16px", borderRadius: 10, border: "none", background: "linear-gradient(135deg,#F97316,#F97316bb)", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Set up booking page</button>
+        </div>
+      )}
+      {appts.error && <div style={{ fontSize: 12, color: "#FBBF24", marginBottom: 12 }}>{appts.error === "offline" ? "No internet right now. Showing the last list saved on this device." : "Couldn't load visits: " + appts.error}</div>}
+      {actionErr && <div style={{ fontSize: 12, color: "#F87171", marginBottom: 12 }}>{actionErr}</div>}
+      {groups.length === 0 && <div style={{ textAlign: "center", color: "#7D8590", fontSize: 14, padding: "28px 12px", border: "1px dashed #30363D", borderRadius: 14 }}>No upcoming visits.{profile && profile.enabled ? " Share your link so customers can book." : ""}</div>}
+      <div style={desk ? { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(330px,1fr))", gap: "4px 16px", alignItems: "start" } : undefined}>
+        {groups.map(g => (
+          <div key={g.k}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#7D8590", letterSpacing: "0.5px", margin: "14px 0 8px" }}>{g.k.toUpperCase()}</div>
+            {g.items.map(card)}
+          </div>
+        ))}
+      </div>
+      {others.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <button onClick={() => setShowPast(v => !v)} style={{ background: "none", border: "none", color: "#9BA3AE", fontSize: 13, fontWeight: 600, cursor: "pointer", padding: 0 }}>{showPast ? "▾" : "▸"} Past and cancelled ({others.length})</button>
+          {showPast && <div style={{ marginTop: 10, ...(desk ? { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(330px,1fr))", gap: "0 16px", alignItems: "start" } : {}) }}>{others.map(a => <div key={a.id}><div style={{ fontSize: 11, color: "#7D8590", margin: "0 0 4px" }}>{dayLabel(a.start_at)}</div>{card(a)}</div>)}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Online booking: settings for the booking page ----------
+const DUR_LABEL = { 30: "30 min", 45: "45 min", 60: "1 hour", 90: "1 h 30 min", 120: "2 hours" };
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+const DEFAULT_HOURS = { "1": ["16:30", "19:30"], "2": ["16:30", "19:30"], "3": ["16:30", "19:30"], "4": ["16:30", "19:30"], "5": ["16:30", "19:30"], "6": ["08:00", "12:00"] };
+
+function BookingSettingsScreen({ user, company, onBack }) {
+  const desk = useIsDesktop();
+  const [p, setP] = useState(null);
+  const [isNew, setIsNew] = useState(false);
+  const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [saving, setSaving] = useState(false);
+  const [addDay, setAddDay] = useState("");
+  useEffect(() => {
+    loadBookingProfile(user.id).then(r => {
+      if (r.error) { setErr(r.error); return; }
+      if (r.profile) { setP(r.profile); return; }
+      setIsNew(true);
+      setP({ slug: slugify(company && company.name) || "", enabled: true, business_name: (company && company.name) || "", phone: (company && company.phone) || "",
+        area: company && company.city ? `${company.city} & nearby` : "", owner_name: "", about: "", state: (company && company.state) || "",
+        services: ["sanding", "installing", "combo", "other"], visit_minutes: 45, slot_minutes: 60, hours: DEFAULT_HOURS, blocked_dates: [], notice_hours: 12, days_ahead: 30,
+        timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone) || "America/New_York" });
+    });
+  }, [user]);
+  if (!p) return <div style={{ padding: 24, color: err ? "#F87171" : "#7D8590", fontSize: 14 }}>{err || "Loading your booking page..."}{err && <div><button onClick={onBack} style={{ marginTop: 12, ...chipBtn, flex: "none", padding: "9px 14px" }}>Back</button></div>}</div>;
+  const set = (k, v) => { setP(x => ({ ...x, [k]: v })); setMsg(""); };
+  const setDay = (d, v) => set("hours", (() => { const h = { ...p.hours }; if (v) h[d] = v; else delete h[d]; return h; })());
+  const inp = { width: "100%", padding: "11px 12px", background: "#0D1117", border: "1px solid #30363D", borderRadius: 10, color: "#E6EDF3", fontSize: 16, outline: "none", boxSizing: "border-box" };
+  const card = { background: "#161B22", border: "1px solid #21262D", borderRadius: 14, padding: 14, marginBottom: 14 };
+  const head = t => <div style={{ fontSize: 11, fontWeight: 700, color: "#7D8590", letterSpacing: "1px", margin: "6px 0 10px" }}>{t}</div>;
+  const sel = { ...inp, WebkitAppearance: "none", appearance: "none" };
+  const validate = () => {
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(p.slug.replace(/-+$/, ""))) return "Your link needs 3–40 lowercase letters, numbers or dashes.";
+    if (!p.business_name.trim()) return "Add your business name.";
+    if (p.enabled && p.phone.replace(/\D/g, "").length < 10) return "Add a phone number customers can call or text.";
+    if (!p.services.length) return "Choose at least one service.";
+    const days = Object.keys(p.hours || {}); if (p.enabled && !days.length) return "Turn on at least one day for visits.";
+    for (const d of days) { const [a, b] = p.hours[d]; if (!a || !b || a >= b) return `Check the hours for ${DAY_NAMES[d]}: the end must be after the start.`; }
+    return "";
+  };
+  const save = async () => {
+    const v = validate(); if (v) { setErr(v); setMsg(""); return; }
+    setSaving(true); setErr("");
+    const r = await saveBookingProfile(user.id, { ...p, slug: p.slug.trim().replace(/-+$/, ""), business_name: p.business_name.trim(), phone: p.phone.trim(), area: p.area.trim(), owner_name: p.owner_name.trim(), about: p.about.trim(), state: p.state.trim().toUpperCase() });
+    setSaving(false);
+    if (r.error) { setErr(r.error); return; }
+    setP(r.profile); setIsNew(false); saveData("cqp_booking", r.profile); setMsg("Saved. Your booking page is up to date.");
+  };
+  const calUrl = p.calendar_token ? `webcal://${APP_URL.replace(/^https?:\/\//, "")}/api/calendar?token=${p.calendar_token}` : "";
+  return (
+    <div style={{ padding: 16, maxWidth: desk ? 720 : "none", margin: "0 auto" }}>
+      <div style={{ fontSize: 22, fontWeight: 800, color: "#fff" }}>Booking page</div>
+      <div style={{ fontSize: 12, color: "#7D8590", marginBottom: 14 }}>What customers see when they scan your QR code or open your link</div>
+
+      <div style={card}>
+        <Toggle label="Booking page is on" value={p.enabled} onChange={v => set("enabled", v)} />
+        <div style={{ fontSize: 12, color: "#7D8590", marginTop: 6 }}>{p.enabled ? "Customers can book open times." : "Your link shows that online booking isn't available."}</div>
+        <div style={{ marginTop: 12 }}>
+          <Field label="Your link">
+            <div style={{ display: "flex", alignItems: "center", background: "#0D1117", border: "1px solid #30363D", borderRadius: 10, overflow: "hidden" }}>
+              <span style={{ padding: "11px 0 11px 12px", color: "#7D8590", fontSize: 14, whiteSpace: "nowrap" }}>…/book/</span>
+              <input style={{ ...inp, border: "none", paddingLeft: 2 }} value={p.slug} autoCapitalize="none" autoCorrect="off" onChange={e => set("slug", e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-/, "").slice(0, 40))} />
+            </div>
+          </Field>
+          {!isNew && <LinkBar slug={p.slug} enabled={p.enabled} />}
+        </div>
+      </div>
+
+      {head("ABOUT YOUR BUSINESS")}
+      <div style={card}>
+        <Field label="Business name"><input style={inp} value={p.business_name} onChange={e => set("business_name", e.target.value)} maxLength={80} /></Field>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(0,1fr)", gap: 10 }}>
+          <Field label="Phone for customers"><input style={inp} type="tel" value={p.phone} onChange={e => set("phone", e.target.value)} maxLength={30} placeholder="(704) 555-0182" /></Field>
+          <Field label="State"><input style={inp} value={p.state} onChange={e => set("state", e.target.value)} maxLength={20} placeholder="NC" /></Field>
+        </div>
+        <Field label="Your name"><input style={inp} value={p.owner_name} onChange={e => set("owner_name", e.target.value)} maxLength={60} placeholder="Shown as the person who comes out" /></Field>
+        <Field label="Service area"><input style={inp} value={p.area} onChange={e => set("area", e.target.value)} maxLength={80} placeholder="Charlotte, Matthews & nearby" /></Field>
+        <Field label="About you (optional)"><textarea style={{ ...inp, height: 84, resize: "none" }} value={p.about} onChange={e => set("about", e.target.value)} maxLength={400} placeholder="Years of experience, what to expect at the visit..." /></Field>
+      </div>
+
+      {head("SERVICES CUSTOMERS CAN PICK")}
+      <div style={card}>
+        {BOOK_SERVICES.map(s => <Toggle key={s.id} label={s.label} value={p.services.includes(s.id)} onChange={v => set("services", v ? BOOK_SERVICES.map(x => x.id).filter(id => id === s.id || p.services.includes(id)) : p.services.filter(x => x !== s.id))} />)}
+      </div>
+
+      {head("WHEN YOU CAN DO VISITS")}
+      <div style={card}>
+        {DAY_NAMES.map((n, d) => { const h = p.hours[d]; return (
+          <div key={d} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: d < 6 ? "1px solid #21262D44" : "none" }}>
+            <button onClick={() => setDay(d, h ? null : ["16:30", "19:30"])} aria-pressed={!!h} style={{ width: 40, height: 24, borderRadius: 12, background: h ? "#F97316" : "#30363D", border: "none", position: "relative", flexShrink: 0, cursor: "pointer" }}><span style={{ position: "absolute", top: 3, left: h ? 19 : 3, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .2s" }} /></button>
+            <span style={{ width: 92, fontSize: 14, color: h ? "#E6EDF3" : "#7D8590", fontWeight: 600 }}>{n}</span>
+            {h ? <>
+              <input type="time" value={h[0]} onChange={e => setDay(d, [e.target.value, h[1]])} style={{ ...inp, padding: "8px 6px", fontSize: 14, minWidth: 0 }} />
+              <span style={{ color: "#7D8590", fontSize: 12 }}>to</span>
+              <input type="time" value={h[1]} onChange={e => setDay(d, [h[0], e.target.value])} style={{ ...inp, padding: "8px 6px", fontSize: 14, minWidth: 0 }} />
+            </> : <span style={{ fontSize: 13, color: "#7D8590" }}>No visits</span>}
+          </div>
+        ); })}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
+          <Field label="A visit takes"><select style={sel} value={p.visit_minutes} onChange={e => set("visit_minutes", +e.target.value)}>{[30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{DUR_LABEL[m]}</option>)}</select></Field>
+          <Field label="Start a visit every"><select style={sel} value={p.slot_minutes} onChange={e => set("slot_minutes", +e.target.value)}>{[30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{DUR_LABEL[m]}</option>)}</select></Field>
+          <Field label="Book up to"><select style={sel} value={p.days_ahead} onChange={e => set("days_ahead", +e.target.value)}>{[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days ahead</option>)}</select></Field>
+          <Field label="At least"><select style={sel} value={p.notice_hours} onChange={e => set("notice_hours", +e.target.value)}>{[0, 2, 12, 24, 48].map(h => <option key={h} value={h}>{h === 0 ? "No notice" : `${h} h notice`}</option>)}</select></Field>
+        </div>
+      </div>
+
+      {head("DAYS OFF")}
+      <div style={card}>
+        <div style={{ fontSize: 12, color: "#7D8590", marginBottom: 10 }}>Block days you're away or busy, like holidays or out-of-town jobs.</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+          {[...p.blocked_dates].sort().map(d => (
+            <span key={d} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#21262D", border: "1px solid #30363D", borderRadius: 20, padding: "5px 6px 5px 10px", fontSize: 13, color: "#E6EDF3" }}>
+              {new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+              <button onClick={() => set("blocked_dates", p.blocked_dates.filter(x => x !== d))} aria-label="Remove day off" style={{ width: 20, height: 20, borderRadius: "50%", border: "none", background: "#30363D", color: "#E6EDF3", cursor: "pointer", lineHeight: 1 }}>×</button>
+            </span>
+          ))}
+          {!p.blocked_dates.length && <span style={{ fontSize: 13, color: "#7D8590" }}>No days off added.</span>}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input type="date" value={addDay} min={todayStr()} onChange={e => setAddDay(e.target.value)} style={{ ...inp, flex: 1, minWidth: 0, WebkitAppearance: "none" }} />
+          <button onClick={() => { if (addDay && !p.blocked_dates.includes(addDay)) set("blocked_dates", [...p.blocked_dates, addDay]); setAddDay(""); }} style={{ ...chipBtn, flex: "none", padding: "0 16px" }}>Add day off</button>
+        </div>
+      </div>
+
+      {!isNew && <>
+        {head("NOTIFICATIONS")}
+        <NotificationsCard />
+      </>}
+
+      {!isNew && calUrl && <>
+        {head("YOUR CALENDAR")}
+        <div style={card}>
+          <div style={{ fontSize: 13, color: "#C9D1D9" }}>Show every booked visit in your phone's calendar. Do this once on each device; new visits appear on their own.</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <a href={calUrl} style={{ ...chipBtn, textDecoration: "none" }}><Icon name="calendar" size={14} color="#E6EDF3" /> Add to Calendar</a>
+            <button onClick={async () => { try { await navigator.clipboard.writeText(calUrl.replace(/^webcal:/, "https:")); setMsg("Calendar link copied. In Google Calendar use Other calendars › From URL."); } catch (e) {} }} style={chipBtn}><Icon name="copy" size={14} color="#E6EDF3" /> Copy link</button>
+          </div>
+          <div style={{ fontSize: 11, color: "#7D8590", marginTop: 8 }}>Keep this link private: anyone with it can see your visits.</div>
+        </div>
+      </>}
+
+      {err && <div style={{ background: "#2a0f0f", border: "1px solid #F8717155", color: "#FCA5A5", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 10 }}>{err}</div>}
+      {msg && <div style={{ background: "#0a2010", border: "1px solid #16A34A", color: "#4ADE80", borderRadius: 10, padding: "10px 12px", fontSize: 13, marginBottom: 10 }}>{msg}</div>}
+      <button onClick={save} disabled={saving} style={{ width: "100%", padding: 14, borderRadius: 12, border: "none", background: saving ? "#9CA3AF" : "linear-gradient(135deg,#F97316,#F97316bb)", color: "#fff", fontSize: 15, fontWeight: 700, cursor: "pointer", marginBottom: 24 }}>{saving ? "Saving..." : isNew ? "Create my booking page" : "Save booking page"}</button>
+    </div>
+  );
+}
+
+// ---------- Phone notifications for new bookings ----------
+function pushErrorText(code) {
+  if (code === "ios_browser") return "On iPhone, notifications only work from the app's Home Screen icon. Open the app from your Home Screen and turn them on there.";
+  if (code === "denied") return "Notifications are blocked for this app. On iPhone: Settings › Notifications › find this app › Allow Notifications. Then try again.";
+  if (code === "unsupported") return "This browser can't show notifications. Use the app on your iPhone (from the Home Screen) or in Chrome or Edge on a computer.";
+  if (/push_subscriptions|send_test_push|schema cache|does not exist/i.test(code || "")) return "Notifications aren't set up on the server yet.";
+  return code;
+}
+function NotificationsCard({ compact }) {
+  const [info, setInfo] = useState(() => pushInfo());
+  const [on, setOn] = useState(null);
+  const [busy, setBusy] = useState(""); const [msg, setMsg] = useState(""); const [err, setErr] = useState("");
+  useEffect(() => { let live = true; pushIsOn().then(v => { if (live) setOn(v); }); return () => { live = false; }; }, []);
+  const turnOn = async () => {
+    setBusy("on"); setErr(""); setMsg("");
+    const r = await enablePush(); setInfo(pushInfo()); setBusy("");
+    if (r.error) { setErr(pushErrorText(r.error)); return; }
+    setOn(true); setMsg("Notifications are on for this device.");
+  };
+  const test = async () => {
+    setBusy("test"); setErr(""); setMsg("");
+    const r = await sendTestPush(); setBusy("");
+    if (r.error) { setErr(pushErrorText(r.error)); return; }
+    setMsg(r.count > 0 ? `Test sent to ${r.count} device${r.count > 1 ? "s" : ""}. It should arrive in a few seconds.` : "No device has notifications turned on yet.");
+  };
+  const turnOff = async () => { setBusy("off"); setErr(""); setMsg(""); await disablePush(); setBusy(""); setOn(false); setMsg("Notifications are off for this device."); };
+  const iosBrowser = !info.supported && info.ios && !info.standalone;
+  if (compact) {
+    if (on !== false || info.permission === "denied" || (!info.supported && !iosBrowser)) return err ? <div style={{ fontSize: 12, color: "#F87171", marginBottom: 12 }}>{err}</div> : null;
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#161B22", border: "1px solid #F9731655", borderRadius: 12, padding: "10px 12px", marginBottom: 12 }}>
+        <Icon name="bell" size={18} color="#F97316" />
+        <div style={{ flex: 1, fontSize: 13, color: "#C9D1D9" }}>{iosBrowser ? "Open the app from your Home Screen to get a notification when someone books." : "Get a notification on this device when someone books."}{err && <div style={{ color: "#F87171", marginTop: 4 }}>{err}</div>}</div>
+        {!iosBrowser && <button onClick={turnOn} disabled={!!busy} style={{ ...chipBtn, flex: "none", background: "#F97316", borderColor: "#F97316", color: "#fff", padding: "8px 12px" }}>{busy ? "..." : "Turn on"}</button>}
+      </div>
+    );
+  }
+  const card = { background: "#161B22", border: "1px solid #21262D", borderRadius: 14, padding: 14, marginBottom: 14 };
+  return (
+    <div style={card}>
+      <div style={{ fontSize: 13, color: "#C9D1D9" }}>Get a notification with the customer's name, day and time as soon as a visit is booked. Turn it on for each phone or computer you use.</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 13, fontWeight: 600, color: on ? "#4ADE80" : "#9BA3AE" }}>
+        <span style={{ width: 8, height: 8, borderRadius: "50%", background: on ? "#4ADE80" : "#484F58" }} />
+        {on == null ? "Checking this device..." : on ? "On for this device" : iosBrowser ? "Open the app from your Home Screen to turn this on" : info.permission === "denied" ? "Blocked for this device" : "Off for this device"}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        {on
+          ? <><button onClick={test} disabled={!!busy} style={chipBtn}><Icon name="bell" size={14} color="#E6EDF3" /> {busy === "test" ? "Sending..." : "Send a test"}</button>
+              <button onClick={turnOff} disabled={!!busy} style={chipBtn}>{busy === "off" ? "..." : "Turn off"}</button></>
+          : !iosBrowser && <button onClick={turnOn} disabled={!!busy} style={{ ...chipBtn, background: "#F97316", borderColor: "#F97316", color: "#fff" }}><Icon name="bell" size={14} color="#fff" /> {busy === "on" ? "Turning on..." : "Turn on notifications"}</button>}
+      </div>
+      {err && <div style={{ fontSize: 12, color: "#F87171", marginTop: 8 }}>{err}</div>}
+      {msg && <div style={{ fontSize: 12, color: "#4ADE80", marginTop: 8 }}>{msg}</div>}
+    </div>
   );
 }
