@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/barlow": "5.2.5",
+    "@fontsource/barlow-condensed": "5.2.5",
     "@supabase/supabase-js": "2.120.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",

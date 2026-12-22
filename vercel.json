@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/book/:path*", "destination": "/index.html" }
+  ]
+}
