@@ -1,8 +1,11 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { useCloudSync, loadQuotesLocal, signIn, signUp, sendReset, setNewPassword } from "./cloud.js";
 
 // Professional SVG Icon System
 const ICON_PATHS = {
   pencil:"M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z",
+  cloud:"M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z",
+  user:"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   wood:"M3 3h7v4H3zM14 3h7v4h-7zM3 10h7v4H3zM14 10h7v4h-7zM3 17h7v4H3zM14 17h7v4h-7z",
   hammer:"M15.7 3.3a1 1 0 0 1 1.4 0l3.6 3.6a1 1 0 0 1 0 1.4l-3.2 3.2-5-5 3.2-3.2zM11.1 8.1l-7.8 7.8a2 2 0 0 0 0 2.8l1 1a2 2 0 0 0 2.8 0l7.8-7.8-3.8-3.8z",
   palette:"M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16c3.3 0 6-2.7 6-6 0-5-4.5-8.6-10-8.4zM6.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z",
@@ -74,6 +77,8 @@ function Toggle({label,value,onChange}) {
 const canUseStorage = (() => { try { if(typeof localStorage === 'undefined') return false; const k='__test'; localStorage.setItem(k,'1'); localStorage.removeItem(k); return true; } catch(e) { return false; } })();
 const loadData = (key, fallback) => { if(!canUseStorage) return fallback; try { const d = localStorage.getItem(key); return d ? JSON.parse(d) : fallback; } catch(e) { return fallback; } };
 const saveData = (key, val) => { if(!canUseStorage) return; try { localStorage.setItem(key, JSON.stringify(val)); } catch(e) {} };
+const EMPTY_COMPANY = {name:"",phone:"",email:"",address:"",city:"",state:"",zip:"",license:""};
+const mergePricing = saved => { const merged = {}; Object.keys(DEFAULT_PRICING).forEach(svc => { merged[svc] = Object.assign({}, DEFAULT_PRICING[svc], (saved&&saved[svc])||{}); }); return merged; };
 const loadPricing = () => {
   const saved = loadData("cqp_pricing", null);
   if(!saved) return DEFAULT_PRICING;
@@ -105,9 +110,9 @@ function useIsDesktop(){
 
 export default function App() {
   const desk = useIsDesktop();
-  const [quotes,setQuotes] = useState(()=>loadData("cqp_quotes",[]));
+  const [quotes,setQuotes] = useState(()=>loadQuotesLocal());
   const [pricing,setPricing] = useState(()=>loadPricing());
-  const [company,setCompany] = useState(()=>loadData("cqp_company",{name:"",phone:"",email:"",address:"",city:"",state:"",zip:"",license:""}));
+  const [company,setCompany] = useState(()=>loadData("cqp_company",EMPTY_COMPANY));
   const [screen,setScreen] = useState("home");
   const [prevScreen,setPrevScreen] = useState(null);
   const [selId,setSelId] = useState(null);
@@ -115,12 +120,13 @@ export default function App() {
   const [autoPrint,setAutoPrint] = useState(false);
   const selQuote = quotes.find(q=>q.id===selId);
 
-  // Auto-save to localStorage whenever data changes
-  useEffect(()=>saveData("cqp_quotes",quotes),[quotes]);
-  useEffect(()=>saveData("cqp_pricing",pricing),[pricing]);
-  useEffect(()=>saveData("cqp_company",company),[company]);
+  // Saves on this device and syncs with the cloud account (see cloud.js)
+  const cloud = useCloudSync({quotes,setQuotes,pricing,setPricing,company,setCompany,mergePricing,emptyCompany:EMPTY_COMPANY,
+    profileIsDefault:()=>JSON.stringify(pricing)===JSON.stringify(DEFAULT_PRICING)&&!(company&&company.name)});
 
   const navigate = (to) => { setPrevScreen(screen); setScreen(to); };
+  // After signing out, the next person starts on the home screen
+  useEffect(()=>{ if(cloud.enabled && !cloud.user){ setScreen("home"); setPrevScreen(null); setSelId(null); setPrintQ(null); setEditQ(null); } },[cloud.user]);
   const goBack = () => {
     if(screen==="detail") { navigate("quotes"); return; }
     if(prevScreen && prevScreen !== screen) { const p=prevScreen; setPrevScreen(null); setScreen(p); return; }
@@ -134,13 +140,20 @@ export default function App() {
   const updateStatus = (id,status) => setQuotes(prev=>prev.map(q=>q.id===id?{...q,status}:q));
   const dupQuote = q => {
     const yr=new Date().getFullYear(); const cnt=quotes.filter(x=>x.service===q.service).length+1;
-    const nq={...q,id:Date.now().toString(),quoteNumber:`${SVC_PREFIXES[q.service]}-${yr}-${String(cnt).padStart(4,"0")}`,status:"draft",createdAt:new Date().toISOString()};
+    const nid=Date.now().toString();
+    // the copy gets its own photos, so deleting one quote never removes the other's pictures
+    const nq={...q,id:nid,quoteNumber:`${SVC_PREFIXES[q.service]}-${yr}-${String(cnt).padStart(4,"0")}`,status:"draft",createdAt:new Date().toISOString(),
+      photos:(q.photos||[]).map((ph,i)=>{ const {path,...rest}=ph; return {...rest,id:`${nid}_${i}`}; })};
     setQuotes(prev=>[nq,...prev]); setSelId(nq.id); navigate("detail");
   };
   const deleteQuote = id => setQuotes(prev=>prev.filter(q=>q.id!==id));
   const editQuote = q => { setEditQ(q); navigate("edit"); };
   const updateQuoteInPlace = q => setQuotes(prev=>prev.map(x=>x.id===q.id?q:x));
   const [editQ,setEditQ] = useState(null);
+
+  if(cloud.enabled && !cloud.authReady) return <div style={{height:"100vh",background:"#0D1117"}}/>;
+  if(cloud.recovery) return <NewPasswordScreen onDone={cloud.endRecovery}/>;
+  if(cloud.enabled && !cloud.user) return <AuthScreen/>;
 
   if(printQ) return <PrintView quote={printQ} company={company} autoPrint={autoPrint} onClose={()=>{setPrintQ(null);setAutoPrint(false);}}/>;
 
@@ -155,7 +168,7 @@ export default function App() {
         {screen==="edit"      && editQ && <QuoteForm service={editQ.service} pricing={pricing[editQ.service]} quotes={quotes} onSave={saveQuote} onBack={goBack} editQuote={editQ}/>}
         {screen==="quotes"    && <DashboardScreen quotes={quotes} onSelect={id=>{setSelId(id);navigate("detail");}} onDup={dupQuote} onStatus={updateStatus} onDelete={deleteQuote}/>}
         {screen==="detail"    && selQuote && <DetailScreen quote={selQuote} onPrint={()=>{setAutoPrint(true);setPrintQ(selQuote);}} onShare={()=>{setAutoPrint(false);setPrintQ(selQuote);}} onStatus={updateStatus} onDup={dupQuote} onEdit={editQuote} onUpdateQuote={updateQuoteInPlace}/>}
-        {screen==="settings"  && <SettingsScreen pricing={pricing} setPricing={setPricing} company={company} setCompany={setCompany}/>}
+        {screen==="settings"  && <SettingsScreen pricing={pricing} setPricing={setPricing} company={company} setCompany={setCompany} cloud={cloud}/>}
   </>);
   const TITLES = {home:"New Quote",sanding:"New Sanding Quote",installing:"New Installing Quote",combo:"New Install & Sand Quote",painting:"New Painting Quote",edit:"Edit Quote",quotes:"Quotes",detail:selQuote?selQuote.quoteNumber:"Quote",settings:"Settings"};
   const NAV = [{id:"home",icon:"home",label:"New Quote"},{id:"quotes",icon:"clipboard",label:"Quotes"},{id:"settings",icon:"gear",label:"Settings"}];
@@ -179,7 +192,10 @@ export default function App() {
         );})}
         <div style={{flex:1}}/>
         <div style={{borderTop:"1px solid #21262D",padding:"14px 8px 2px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
-          <span style={{fontSize:12,color:"#7D8590",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{company&&company.name?company.name:"Your company"}</span>
+          <span style={{minWidth:0}}>
+            <span style={{display:"block",fontSize:12,color:"#7D8590",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{company&&company.name?company.name:"Your company"}</span>
+            {cloud.enabled&&cloud.user&&<button onClick={()=>navigate("settings")} style={{background:"none",border:"none",padding:0,marginTop:3,cursor:"pointer"}}><SyncBadge status={cloud.status} label/></button>}
+          </span>
           <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"2px 9px",borderRadius:20,fontSize:10,fontWeight:700,flexShrink:0}}>PRO</span>
         </div>
       </aside>
@@ -199,7 +215,10 @@ export default function App() {
             ? <><Icon name="pencil" size={22} color="#F97316" style={{marginRight:4}}/><span style={{fontSize:17,fontWeight:800,color:"#fff"}}>ContractorQuote <span style={{color:"#F97316"}}>Pro</span></span></>
             : <button onClick={goBack} style={{background:"none",border:"none",color:"#F97316",fontSize:15,fontWeight:700,cursor:"pointer",padding:0}}>← Back</button>}
         </div>
-        <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>PRO</span>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          {cloud.enabled&&cloud.user&&<button onClick={()=>navigate("settings")} aria-label="Sync status" style={{background:"none",border:"none",padding:4,cursor:"pointer",display:"flex"}}><SyncBadge status={cloud.status}/></button>}
+          <span style={{background:"#F9731622",color:"#F97316",border:"1px solid #F9731655",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>PRO</span>
+        </div>
 
           </>}
         </header>
@@ -1228,7 +1247,7 @@ function PrintView({quote,company,autoPrint,onClose}) {
   );
 }
 
-function SettingsScreen({pricing,setPricing,company,setCompany}) {
+function SettingsScreen({pricing,setPricing,company,setCompany,cloud}) {
   const [local,setLocal]=useState(pricing); const [tab,setTab]=useState("sanding"); const [saved,setSaved]=useState(false);
   const desk=useIsDesktop();
   const [localCo,setLocalCo]=useState(company); const [coSaved,setCoSaved]=useState(false);
@@ -1247,6 +1266,7 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
   return (
     <div style={{padding:16}}>
       <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:24,alignItems:"start"}:undefined}><div>
+      {cloud&&cloud.enabled&&cloud.user&&<AccountCard cloud={cloud}/>}
       {/* Company Profile Section */}
       <div style={{fontSize:11,fontWeight:700,color:"#F97316",letterSpacing:"1px",marginBottom:10}}><Icon name="building" size={14} color="#F97316" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> MY COMPANY</div>
       <p style={{fontSize:12,color:"#7D8590",marginTop:0,marginBottom:10}}>Your company info will appear on printed quotes instead of "ContractorQuote Pro".</p>
@@ -1303,5 +1323,140 @@ function SettingsScreen({pricing,setPricing,company,setCompany}) {
       </button>
       </div></div>
     </div>
+  );
+}
+
+// ---------- Account & sync UI ----------
+const SYNC_LOOK = {
+  synced:{color:"#4ADE80",text:"All changes saved"},
+  syncing:{color:"#60A5FA",text:"Syncing..."},
+  offline:{color:"#FBBF24",text:"Offline · saved on this device"},
+  error:{color:"#F87171",text:"Sync problem · will retry"},
+  idle:{color:"#7D8590",text:"Connecting..."},
+};
+function SyncBadge({status,label}) {
+  const look = status.pending>0&&status.state!=="syncing" ? {color:"#FBBF24",text:status.state==="offline"?`Offline · ${status.pending} to upload`:`${status.pending} change${status.pending===1?"":"s"} to upload`} : (SYNC_LOOK[status.state]||SYNC_LOOK.idle);
+  return (
+    <span title={look.text} style={{display:"inline-flex",alignItems:"center",gap:5}}>
+      <span style={{position:"relative",display:"inline-flex"}}>
+        <Icon name="cloud" size={label?13:18} color={look.color}/>
+      </span>
+      {label&&<span style={{fontSize:11,color:look.color,whiteSpace:"nowrap"}}>{look.text}</span>}
+    </span>
+  );
+}
+
+function timeAgo(iso) {
+  if(!iso) return "never";
+  const s = Math.round((Date.now()-Date.parse(iso))/1000);
+  if(s<45) return "just now"; if(s<3600) return `${Math.round(s/60)} min ago`; if(s<86400) return `${Math.round(s/3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function AccountCard({cloud}) {
+  const [confirm,setConfirm] = useState(false);
+  const st = cloud.status;
+  const doSignOut = () => { if(st.pending>0 && !confirm){ setConfirm(true); return; } cloud.signOut(); };
+  return (
+    <div style={{marginBottom:22}}>
+      <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}><Icon name="user" size={14} color="#7D8590" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> ACCOUNT</div>
+      <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14}}>
+        <div style={{fontSize:14,fontWeight:600,color:"#E6EDF3",wordBreak:"break-all"}}>{cloud.user.email}</div>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginTop:8}}>
+          <SyncBadge status={st} label/>
+          <span style={{fontSize:11,color:"#7D8590"}}>Last sync: {timeAgo(st.last)}</span>
+        </div>
+        {st.state==="error"&&st.error&&<div style={{fontSize:11,color:"#F87171",marginTop:6}}>{st.error}</div>}
+        <div style={{fontSize:11,color:"#7D8590",marginTop:8}}>Your quotes, photos, prices and company info are backed up to your account and show up on every device you sign in to.</div>
+        {confirm&&<div style={{fontSize:12,color:"#FBBF24",background:"#2a1f05",border:"1px solid #FBBF2455",borderRadius:8,padding:"8px 10px",marginTop:10}}>{st.pending} change{st.pending===1?" has":"s have"} not been uploaded yet (no internet?). If you sign out now {st.pending===1?"it":"they"} will be lost. Tap Sign Out again to confirm.</div>}
+        <div style={{display:"flex",gap:8,marginTop:12}}>
+          <button onClick={cloud.syncNow} style={{flex:1,padding:10,borderRadius:10,background:"#21262D",border:"1px solid #30363D",color:"#E6EDF3",fontSize:13,fontWeight:600,cursor:"pointer"}}>Sync Now</button>
+          <button onClick={doSignOut} style={{flex:1,padding:10,borderRadius:10,background:confirm?"#7f1d1d":"transparent",border:"1px solid #F8717155",color:"#F87171",fontSize:13,fontWeight:600,cursor:"pointer"}}>{confirm?"Sign Out Anyway":"Sign Out"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const authInp = {width:"100%",padding:"13px 14px",background:"#0D1117",border:"1px solid #30363D",borderRadius:12,color:"#E6EDF3",fontSize:16,outline:"none",boxSizing:"border-box",marginBottom:10};
+function AuthShell({children}) {
+  return (
+    <div style={{minHeight:"100vh",background:"#0D1117",color:"#E6EDF3",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",display:"flex",alignItems:"center",justifyContent:"center",padding:20,boxSizing:"border-box"}}>
+      <div style={{width:"100%",maxWidth:380}}>
+        <div style={{textAlign:"center",marginBottom:26}}>
+          <Icon name="pencil" size={40} color="#F97316"/>
+          <div style={{fontSize:24,fontWeight:800,marginTop:10}}>ContractorQuote <span style={{color:"#F97316"}}>Pro</span></div>
+          <div style={{fontSize:13,color:"#7D8590",marginTop:4}}>Professional job quotes in minutes</div>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function AuthScreen() {
+  const [mode,setMode] = useState("signin"); // signin | signup | reset
+  const [email,setEmail] = useState(""); const [pw,setPw] = useState(""); const [pw2,setPw2] = useState("");
+  const [busy,setBusy] = useState(false); const [err,setErr] = useState(""); const [msg,setMsg] = useState("");
+  const go = m => { setMode(m); setErr(""); setMsg(""); };
+  const submit = async e => {
+    e.preventDefault(); if(busy) return; setErr(""); setMsg("");
+    if(!/^\S+@\S+\.\S+$/.test(email.trim())) { setErr("Enter a valid email."); return; }
+    if(mode!=="reset" && pw.length<6) { setErr("Password must be at least 6 characters."); return; }
+    if(mode==="signup" && pw!==pw2) { setErr("Passwords don't match."); return; }
+    setBusy(true);
+    if(mode==="signin") { const e2 = await signIn(email,pw); if(e2) setErr(e2); }
+    else if(mode==="signup") { const r = await signUp(email,pw); if(r.error) setErr(r.error); else if(r.needsConfirm) { setMsg("Account created! We sent a confirmation link to "+email.trim()+". Open it, then come back and sign in."); setMode("signin"); } }
+    else { const e2 = await sendReset(email); if(e2) setErr(e2); else setMsg("If there's an account for "+email.trim()+", a link to reset the password is on its way. Open it on this device."); }
+    setBusy(false);
+  };
+  const title = {signin:"Sign in",signup:"Create your account",reset:"Reset password"}[mode];
+  const btn = {signin:"Sign In",signup:"Create Account",reset:"Send Reset Link"}[mode];
+  return (
+    <AuthShell>
+      <form onSubmit={submit} style={{background:"#161B22",border:"1px solid #21262D",borderRadius:16,padding:20}}>
+        <div style={{fontSize:18,fontWeight:700,marginBottom:4}}>{title}</div>
+        <div style={{fontSize:12,color:"#7D8590",marginBottom:16}}>{mode==="signup"?"Your quotes are saved to your account and sync between your phone and computer.":mode==="reset"?"We'll email you a link to choose a new password.":"Use the same account on your phone and computer."}</div>
+        <input style={authInp} type="email" autoComplete="email" inputMode="email" autoCapitalize="none" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
+        {mode!=="reset"&&<input style={authInp} type="password" autoComplete={mode==="signup"?"new-password":"current-password"} placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)}/>}
+        {mode==="signup"&&<input style={authInp} type="password" autoComplete="new-password" placeholder="Confirm password" value={pw2} onChange={e=>setPw2(e.target.value)}/>}
+        {err&&<div style={{fontSize:13,color:"#F87171",marginBottom:10}}>{err}</div>}
+        {msg&&<div style={{fontSize:13,color:"#4ADE80",background:"#0a2010",border:"1px solid #16A34A55",borderRadius:10,padding:"10px 12px",marginBottom:10}}>{msg}</div>}
+        <button type="submit" disabled={busy} style={{width:"100%",padding:14,borderRadius:12,border:"none",background:busy?"#9CA3AF":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",fontSize:15,fontWeight:700,cursor:busy?"default":"pointer",marginTop:2}}>{busy?"Please wait...":btn}</button>
+        <div style={{display:"flex",justifyContent:"space-between",marginTop:14,fontSize:13}}>
+          {mode==="signin"?<>
+            <button type="button" onClick={()=>go("signup")} style={{background:"none",border:"none",color:"#F97316",fontWeight:600,cursor:"pointer",padding:0}}>Create account</button>
+            <button type="button" onClick={()=>go("reset")} style={{background:"none",border:"none",color:"#7D8590",cursor:"pointer",padding:0}}>Forgot password?</button>
+          </>:<button type="button" onClick={()=>go("signin")} style={{background:"none",border:"none",color:"#F97316",fontWeight:600,cursor:"pointer",padding:0}}>← Back to sign in</button>}
+        </div>
+      </form>
+    </AuthShell>
+  );
+}
+
+function NewPasswordScreen({onDone}) {
+  const [pw,setPw] = useState(""); const [pw2,setPw2] = useState(""); const [busy,setBusy] = useState(false); const [err,setErr] = useState(""); const [ok,setOk] = useState(false);
+  const submit = async e => {
+    e.preventDefault(); setErr("");
+    if(pw.length<6) { setErr("Password must be at least 6 characters."); return; }
+    if(pw!==pw2) { setErr("Passwords don't match."); return; }
+    setBusy(true); const e2 = await setNewPassword(pw); setBusy(false);
+    if(e2) setErr(e2); else setOk(true);
+  };
+  return (
+    <AuthShell>
+      <form onSubmit={submit} style={{background:"#161B22",border:"1px solid #21262D",borderRadius:16,padding:20}}>
+        <div style={{fontSize:18,fontWeight:700,marginBottom:14}}>Choose a new password</div>
+        {ok ? <>
+          <div style={{fontSize:13,color:"#4ADE80",background:"#0a2010",border:"1px solid #16A34A55",borderRadius:10,padding:"10px 12px",marginBottom:12}}>Password updated. Use it to sign in on your other devices.</div>
+          <button type="button" onClick={onDone} style={{width:"100%",padding:14,borderRadius:12,border:"none",background:"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",fontSize:15,fontWeight:700,cursor:"pointer"}}>Continue</button>
+        </> : <>
+          <input style={authInp} type="password" autoComplete="new-password" placeholder="New password" value={pw} onChange={e=>setPw(e.target.value)}/>
+          <input style={authInp} type="password" autoComplete="new-password" placeholder="Confirm new password" value={pw2} onChange={e=>setPw2(e.target.value)}/>
+          {err&&<div style={{fontSize:13,color:"#F87171",marginBottom:10}}>{err}</div>}
+          <button type="submit" disabled={busy} style={{width:"100%",padding:14,borderRadius:12,border:"none",background:busy?"#9CA3AF":"linear-gradient(135deg,#F97316,#F97316bb)",color:"#fff",fontSize:15,fontWeight:700,cursor:"pointer"}}>{busy?"Please wait...":"Save New Password"}</button>
+        </>}
+      </form>
+    </AuthShell>
   );
 }
