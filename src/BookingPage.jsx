@@ -277,7 +277,7 @@ function Confirmation({ profile, done, name }) {
       <ol className="bk-steps">
         <li>I'll text you the day before to confirm.</li>
         <li>At the visit I measure each room and check the floor.</li>
-        <li>You get a written quote with photos within 24 hours.</li>
+        <li>You get a written quote within 24 hours.</li>
       </ol>
       <p className="bk-or">Need to change the time? <a href={telHref(profile.phone)}>Call</a> or <a href={smsHref(profile.phone)}>text</a> {profile.phone}</p>
     </div>
