@@ -17,7 +17,7 @@ const SERVICES = [
 ];
 function mockProfile() {
   return {
-    name: "Lima's Flooring",
+    name: "Lima Prime Services",
     phone: "(704) 555-0182",
     area: "Charlotte, Matthews & nearby",
     owner: "Luiz Lima",
@@ -29,7 +29,7 @@ function mockProfile() {
 function mockSlots() {
   // weekdays after work, Saturday mornings, Sundays off; a few already taken
   const out = []; const now = new Date(); now.setHours(0, 0, 0, 0);
-  for (let i = 1; i <= 21; i++) {
+  for (let i = 1; i <= 42; i++) {
     const d = new Date(now); d.setDate(now.getDate() + i);
     const wd = d.getDay(); if (wd === 0) continue;
     const md = `${d.getMonth() + 1}-${d.getDate()}`; if (["12-24", "12-25", "12-31", "1-1"].includes(md)) continue;
@@ -74,6 +74,53 @@ function Planks({ rows = 5, seed = 3, height = 104 }) {
       {planks.map((p, i) => (
         <span key={i} className={"bk-plank g" + p.g} style={{ top: p.top, height: p.h, left: p.left, width: p.w, backgroundColor: p.c, backgroundPosition: `${Math.round(p.k * 300)}px ${Math.round(p.k * 7)}px` }} />
       ))}
+    </div>
+  );
+}
+
+// ---------- month calendar ----------
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function MonthCalendar({ days, selected, onPick }) {
+  const byDay = useMemo(() => { const m = new Map(); days.forEach((d, i) => m.set(d.date.toDateString(), { i, free: d.times.some(x => !x.taken) })); return m; }, [days]);
+  const firstOpen = days.find(d => d.times.some(x => !x.taken));
+  const start = firstOpen ? firstOpen.date : new Date();
+  const lastDay = days.length ? days[days.length - 1].date : start;
+  const [view, setView] = useState(() => new Date(start.getFullYear(), start.getMonth(), 1));
+  const minView = new Date(start.getFullYear(), start.getMonth(), 1);
+  const maxView = new Date(lastDay.getFullYear(), lastDay.getMonth(), 1);
+  const canPrev = view > minView, canNext = view < maxView;
+  const move = n => setView(v => new Date(v.getFullYear(), v.getMonth() + n, 1));
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const lead = view.getDay();
+  const count = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+  const cells = [];
+  for (let k = 0; k < lead; k++) cells.push(<span key={"b" + k} />);
+  for (let dnum = 1; dnum <= count; dnum++) {
+    const date = new Date(view.getFullYear(), view.getMonth(), dnum);
+    const info = byDay.get(date.toDateString());
+    const open = info && info.free;
+    const on = info && info.i === selected;
+    cells.push(
+      <button key={dnum} type="button" disabled={!open} aria-pressed={on} aria-label={`${fmtDay(date)}${open ? "" : ", not available"}`}
+        className={"bk-cd" + (open ? " open" : "") + (on ? " on" : "") + (date.getTime() === today.getTime() ? " today" : "")}
+        onClick={() => open && onPick(info.i)}>{dnum}</button>
+    );
+  }
+  return (
+    <div className="bk-cal-m">
+      <div className="bk-cal-top">
+        <button type="button" className="bk-arrow" onClick={() => move(-1)} disabled={!canPrev} aria-label="Previous month">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <b aria-live="polite">{MONTHS_LONG[view.getMonth()]} {view.getFullYear()}</b>
+        <button type="button" className="bk-arrow" onClick={() => move(1)} disabled={!canNext} aria-label="Next month">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+      <div className="bk-grid" role="grid">
+        {["S", "M", "T", "W", "T", "F", "S"].map((d, k) => <span key={"h" + k} className="bk-dow" aria-hidden="true">{d}</span>)}
+        {cells}
+      </div>
     </div>
   );
 }
@@ -155,17 +202,10 @@ export default function BookingPage() {
       <section ref={refs.when} className="bk-sec">
         <h2><span className="bk-n">2</span>When should I come by?</h2>
         <p className="bk-hint">Visits take about {profile.visitMinutes} minutes. Pick a day, then a time.</p>
-        <div className="bk-days" role="listbox" aria-label="Day">
-          {days.map((d, i) => {
-            const free = d.times.some(x => !x.taken);
-            return (
-              <button key={i} disabled={!free} role="option" aria-selected={dayIdx === i} className={"bk-day" + (dayIdx === i ? " on" : "")} onClick={() => { setDayIdx(i); setTime(null); }}>
-                <small>{DOW[d.date.getDay()]}</small><b>{d.date.getDate()}</b><small>{MON[d.date.getMonth()]}</small>
-              </button>
-            );
-          })}
-        </div>
+        <MonthCalendar days={days} selected={dayIdx} onPick={i => { setDayIdx(i); setTime(null); }} />
         {day && (
+          <>
+          <p className="bk-timeshead">Open times on {fmtDay(day.date)}</p>
           <div className="bk-times" role="listbox" aria-label="Time">
             {day.times.map(x => (
               <button key={x.t} disabled={x.taken} role="option" aria-selected={time === x.t} className={"bk-time" + (time === x.t ? " on" : "")} onClick={() => setTime(x.t)}>
@@ -173,6 +213,7 @@ export default function BookingPage() {
               </button>
             ))}
           </div>
+          </>
         )}
         {tried && missing === "when" && <p className="bk-err">{day ? "Choose a time." : "Choose a day and a time."}</p>}
       </section>
@@ -236,7 +277,7 @@ function Confirmation({ profile, done, name }) {
       <ol className="bk-steps">
         <li>I'll text you the day before to confirm.</li>
         <li>At the visit I measure each room and check the floor.</li>
-        <li>You get a written quote with photos, usually the same day.</li>
+        <li>You get a written quote with photos within 24 hours.</li>
       </ol>
       <p className="bk-or">Need to change the time? <a href={telHref(profile.phone)}>Call</a> or <a href={smsHref(profile.phone)}>text</a> {profile.phone}</p>
     </div>
@@ -273,15 +314,19 @@ const CSS = `
 .bk-opt.on{border-color:var(--accent);background:var(--accent-soft)}
 .bk-opt.on .bk-dot{border-color:var(--accent)}
 .bk-opt.on .bk-dot::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent)}
-.bk-days{display:flex;gap:8px;overflow-x:auto;padding:2px 20px 8px;margin:0 -20px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-.bk-days::-webkit-scrollbar{display:none}
-.bk-day{flex:0 0 64px;display:flex;flex-direction:column;align-items:center;padding:9px 0 8px;border:1.5px solid var(--line);border-radius:14px;background:var(--paper);cursor:pointer;scroll-snap-align:start}
-.bk-day small{font-size:13px;color:var(--muted);line-height:1.2}
-.bk-day b{font-family:"Barlow Condensed",sans-serif;font-size:28px;font-weight:600;line-height:1.05}
-.bk-day:disabled{opacity:.35;cursor:default}
-.bk-day.on{background:var(--ink);border-color:var(--ink);color:#fff}
-.bk-day.on small{color:#C9D0D6}
-.bk-times{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.bk-cal-m{border:1.5px solid var(--line);border-radius:16px;padding:10px 10px 12px}
+.bk-cal-top{display:flex;align-items:center;justify-content:space-between;padding:2px 2px 8px}
+.bk-cal-top b{font-family:"Barlow Condensed",sans-serif;font-weight:600;font-size:23px}
+.bk-arrow{width:40px;height:40px;border-radius:50%;border:none;background:var(--field);display:grid;place-items:center;cursor:pointer;color:var(--ink)}
+.bk-arrow:disabled{opacity:.3;cursor:default}
+.bk-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.bk-dow{font-size:13px;font-weight:600;color:var(--muted);padding:4px 0 2px}
+.bk-cd{aspect-ratio:1;max-height:48px;width:100%;margin:0 auto;border:none;border-radius:50%;background:transparent;color:#AEB5BC;font-size:17px;font-weight:500;cursor:default;position:relative}
+.bk-cd.open{background:var(--field);color:var(--ink);font-weight:600;cursor:pointer}
+.bk-cd.today::after{content:"";position:absolute;left:50%;bottom:5px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--accent)}
+.bk-cd.on{background:var(--ink);color:#fff}
+.bk-timeshead{margin:16px 0 0;font-weight:600;font-size:15px}
+.bk-times{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .bk-time{padding:13px 0;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);font-weight:600;font-size:17px;cursor:pointer}
 .bk-time:disabled{color:#A4ADB5;background:var(--field);border-color:var(--field);cursor:default;font-weight:500}
 .bk-time.on{border-color:var(--accent);background:var(--accent-soft);color:#9A3412}
