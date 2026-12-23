@@ -81,6 +81,7 @@ const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtTime = t => { const [h, m] = t.split(":").map(Number); const ap = h >= 12 ? "PM" : "AM"; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${ap}`; };
 const fmtDay = d => `${DOW[d.getDay()]}, ${MON[d.getMonth()]} ${d.getDate()}`;
+const fmtUsPhone = p => { const d = String(p || "").replace(/\D/g, ""); const n = d.length === 11 && d[0] === "1" ? d.slice(1) : d; return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : String(p || "").trim(); };
 const telHref = p => "tel:" + String(p).replace(/[^0-9+]/g, "");
 const smsHref = p => "sms:" + String(p).replace(/[^0-9+]/g, "");
 function icsFor(profile, slot, address) {
@@ -194,7 +195,7 @@ export default function BookingPage() {
   }, [slug, demo]);
   useEffect(() => { load(); }, [load]);
 
-  const profile = useMemo(() => cfg && ({ name: cfg.business_name, phone: cfg.phone, area: cfg.area, owner: cfg.owner_name, about: cfg.about, visitMinutes: cfg.visit_minutes, state: cfg.state }), [cfg]);
+  const profile = useMemo(() => cfg && ({ name: cfg.business_name, phone: fmtUsPhone(cfg.phone), area: cfg.area, owner: cfg.owner_name, about: cfg.about, visitMinutes: cfg.visit_minutes, state: cfg.state }), [cfg]);
   const days = useMemo(() => (cfg ? buildDays(cfg) : []), [cfg]);
   const services = useMemo(() => (cfg ? SERVICES.filter(s => (cfg.services || []).includes(s.id)) : []), [cfg]);
 

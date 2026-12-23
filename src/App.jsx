@@ -1671,6 +1671,7 @@ function AppointmentsScreen({ appts, user, quotes, onCreateQuote, onOpenQuote, o
 // ---------- Online booking: settings for the booking page ----------
 const DUR_LABEL = { 30: "30 min", 45: "45 min", 60: "1 hour", 90: "1 h 30 min", 120: "2 hours" };
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const fmtUsPhone = p => { const d = String(p || "").replace(/\D/g, ""); const n = d.length === 11 && d[0] === "1" ? d.slice(1) : d; return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : String(p || "").trim(); };
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const DEFAULT_HOURS = { "1": ["16:30", "19:30"], "2": ["16:30", "19:30"], "3": ["16:30", "19:30"], "4": ["16:30", "19:30"], "5": ["16:30", "19:30"], "6": ["08:00", "12:00"] };
 
@@ -1710,7 +1711,7 @@ function BookingSettingsScreen({ user, company, onBack }) {
   const save = async () => {
     const v = validate(); if (v) { setErr(v); setMsg(""); return; }
     setSaving(true); setErr("");
-    const r = await saveBookingProfile(user.id, { ...p, slug: p.slug.trim().replace(/-+$/, ""), business_name: p.business_name.trim(), phone: p.phone.trim(), area: p.area.trim(), owner_name: p.owner_name.trim(), about: p.about.trim(), state: p.state.trim().toUpperCase() });
+    const r = await saveBookingProfile(user.id, { ...p, slug: p.slug.trim().replace(/-+$/, ""), business_name: p.business_name.trim(), phone: fmtUsPhone(p.phone), area: p.area.trim(), owner_name: p.owner_name.trim(), about: p.about.trim(), state: p.state.trim().toUpperCase() });
     setSaving(false);
     if (r.error) { setErr(r.error); return; }
     setP(r.profile); setIsNew(false); saveData("cqp_booking", r.profile); setMsg("Saved. Your booking page is up to date.");
