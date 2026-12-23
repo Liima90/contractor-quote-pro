@@ -1930,7 +1930,8 @@ const MEASURE_KINDS = {
 };
 const OTHER_NAME = "__other";
 const mNum = v => { const n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isFinite(n) && n > 0 ? n : 0; };
-const mVal = (kind, r) => kind === "area" ? mNum(r.a) * mNum(r.b) : kind === "count" ? Math.round(mNum(r.a)) : mNum(r.a); // "sum": one handrail piece
+const mLines = r => Array.isArray(r.lines) && r.lines.length ? r.lines : [{ id: r.id + "-0", a: r.a, b: r.b }];
+const mVal = (kind, r) => kind === "area" ? mLines(r).reduce((t, l) => t + mNum(l.a) * mNum(l.b), 0) : kind === "count" ? Math.round(mNum(r.a)) : mNum(r.a); // "sum": one handrail piece
 const mTotal = (kind, rows) => { const s = (rows || []).reduce((t, r) => t + mVal(kind, r), 0); return kind === "count" ? s : Math.ceil(Math.round(s * 100) / 100 - 1e-9); };
 const mFmt = n => { const r = Math.round(n * 100) / 100; return r.toLocaleString("en-US", { maximumFractionDigits: 2 }); };
 const mName = r => r.name === OTHER_NAME ? (r.custom || "").trim() || "Other" : r.name;
@@ -1949,8 +1950,14 @@ function MeasureList({ kind, rows, onChange, ac }) {
   const [focusId, setFocusId] = useState(null);
   useEffect(() => { if (focusId && firstInput.current[focusId]) { firstInput.current[focusId].focus(); setFocusId(null); } }, [focusId, list.length]);
   useEffect(() => { if (!confirmDel) return; const t = setTimeout(() => setConfirmDel(null), 3500); return () => clearTimeout(t); }, [confirmDel]);
-  const add = () => { const id = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); onChange([...list, { id, name: mNextName(kind, list), custom: "", a: "", b: "" }]); setFocusId(id); };
+  const newId = () => "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const add = () => { const id = newId(); const row = { id, name: mNextName(kind, list), custom: "", a: "", b: "" };
+    if (kind === "area") { row.lines = [{ id: id + "-0", a: "", b: "" }]; setFocusId(id + "-0"); } else setFocusId(id);
+    onChange([...list, row]); };
   const upd = (id, patch) => onChange(list.map(r => r.id === id ? { ...r, ...patch } : r));
+  const updLine = (r, lid, patch) => upd(r.id, { lines: mLines(r).map(l => l.id === lid ? { ...l, ...patch } : l), a: undefined, b: undefined });
+  const addLine = r => { const lid = newId(); upd(r.id, { lines: [...mLines(r), { id: lid, a: "", b: "" }] }); setFocusId(lid); };
+  const delLine = (r, lid) => { upd(r.id, { lines: mLines(r).filter(l => l.id !== lid) }); setConfirmDel(null); };
   const del = id => { onChange(list.filter(r => r.id !== id)); setConfirmDel(null); };
   const total = mTotal(kind, list);
   const box = { background: "#0D1117", border: "1px solid #30363D", borderRadius: 10, color: "#E6EDF3", outline: "none", boxSizing: "border-box" };
@@ -2014,12 +2021,24 @@ function MeasureList({ kind, rows, onChange, ac }) {
           <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid #21262D" }}>
             {kind === "area" ? <>
               <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>{namePick(r)}{delBtn(r)}</div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-                <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...numProps("a", mName(r) + " length in feet", el => { firstInput.current[r.id] = el; })} placeholder="L" /></div>
-                <span style={sym}>×</span>
-                <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...numProps("b", mName(r) + " width in feet")} placeholder="W" /></div>
-                <span style={sym}>=</span>
-                <div style={{ flex: "1.15 1 0", minWidth: 0, textAlign: "center", fontSize: 20, fontWeight: 800, color: v > 0 ? ac : "#484F58" }}>{v > 0 ? mFmt(v) : "0"}<div style={{ fontSize: 10, fontWeight: 600, color: "#7D8590" }}>sq ft</div></div>
+              {mLines(r).map((l, li, arr) => { const lv = mNum(l.a) * mNum(l.b); const part = arr.length > 1 ? " part " + (li + 1) : "";
+                const lineIn = (field, label, ref) => ({ type: "text", inputMode: "decimal", value: l[field] || "", "aria-label": label, ref, onFocus: e => e.target.select(),
+                  onChange: e => updLine(r, l.id, { [field]: e.target.value.replace(/[^0-9.,]/g, "") }), style: numIn });
+                return (
+                  <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                    <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...lineIn("a", mName(r) + part + " length in feet", el => { firstInput.current[l.id] = el; })} placeholder="L" /></div>
+                    <span style={sym}>×</span>
+                    <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...lineIn("b", mName(r) + part + " width in feet")} placeholder="W" /></div>
+                    <span style={sym}>=</span>
+                    <div style={{ flex: "1.15 1 0", minWidth: 0, textAlign: "center", fontSize: 20, fontWeight: 800, color: lv > 0 ? ac : "#484F58" }}>{lv > 0 ? mFmt(lv) : "0"}<div style={{ fontSize: 10, fontWeight: 600, color: "#7D8590" }}>sq ft</div></div>
+                    {arr.length > 1 && (confirmDel === l.id
+                      ? <button onClick={() => delLine(r, l.id)} aria-label={"Remove " + mName(r) + part} style={{ flex: "none", width: 30, height: 30, borderRadius: 8, background: "#7F1D1D", border: "1px solid #DC2626", color: "#FCA5A5", fontSize: 14, fontWeight: 800, cursor: "pointer" }}>✓</button>
+                      : <button onClick={() => setConfirmDel(l.id)} aria-label={"Remove " + mName(r) + part} style={{ flex: "none", width: 30, height: 30, borderRadius: 8, background: "transparent", border: "1px solid #30363D", color: "#7D8590", fontSize: 16, cursor: "pointer", lineHeight: 1 }}>×</button>)}
+                  </div>
+                ); })}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                <button onClick={() => addLine(r)} aria-label={"Add measurement to " + mName(r)} style={{ background: "transparent", border: "none", color: ac, fontSize: 13, fontWeight: 700, cursor: "pointer", padding: "6px 0", whiteSpace: "nowrap" }}>+ Add measurement</button>
+                {mLines(r).length > 1 && <span style={{ fontSize: 12, color: "#7D8590", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{mName(r)}: <b style={{ color: "#E6EDF3", fontSize: 14 }}>{mFmt(v)}</b> sq ft</span>}
               </div>
             </> : (
               <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
@@ -2055,7 +2074,7 @@ function MeasureSummary({ measure }) {
           {k === "sum" ? <div style={{ fontSize: 13, padding: "3px 0", color: "#E6EDF3" }}>{measure[f].filter(r => mVal(k, r) > 0).map(r => mFmt(mNum(r.a))).join(" + ")}</div>
           : measure[f].filter(r => mVal(k, r) > 0).map(r => (
             <div key={r.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0", color: "#E6EDF3" }}>
-              <span>{mName(r)}{k === "area" && <span style={{ color: "#7D8590" }}> · {mFmt(mNum(r.a))} × {mFmt(mNum(r.b))}</span>}</span>
+              <span>{mName(r)}{k === "area" && <span style={{ color: "#7D8590" }}> · {mLines(r).filter(l => mNum(l.a) * mNum(l.b) > 0).map(l => mFmt(mNum(l.a)) + " × " + mFmt(mNum(l.b))).join(" + ")}</span>}</span>
               <span style={{ fontWeight: 600 }}>{mFmt(mVal(k, r))} {MEASURE_KINDS[k].unit}</span>
             </div>
           ))}
