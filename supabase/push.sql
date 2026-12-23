@@ -38,6 +38,7 @@ create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
 create table if not exists private.settings (key text primary key, value text not null);
 revoke all on private.settings from public, anon, authenticated;
+alter table private.settings enable row level security;  -- no policies: only the owner's functions read it
 insert into private.settings (key, value) values
   ('vapid_public',  'BP4AnTYVOQPKF4A3IADPiveVXbq-hM3nR_W3KUDjo8K3PWxdc8K1dOvrUdxuqM-ShgbvcBI9x08ujnmjDj0eQ44'),
   ('vapid_private', '__VAPID_PRIVATE_KEY__'),
