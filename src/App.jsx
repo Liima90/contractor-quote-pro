@@ -33,6 +33,7 @@ const ICON_PATHS = {
   trash:"M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6",
   deposit:"M21 12V7H5a2 2 0 0 1 0-4h14v4M3 5v14a2 2 0 0 0 2 2h16v-5M18 14a1 1 0 1 0 0 2 1 1 0 0 0 0-2z",
   arrowup:"M12 19V5M5 12l7-7 7 7",
+  ruler:"M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0zM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2",
 };
 function Icon({name,size=20,color="currentColor",style={}}) {
   const d=ICON_PATHS[name];
@@ -194,10 +195,10 @@ export default function App() {
 
   const screens = (<>
         {screen==="home"      && <HomeScreen setScreen={navigate}/>}
-        {screen==="sanding"   && <QuoteForm prefill={prefill&&prefill.service==="sanding"?prefill:null} service="sanding"    pricing={pricing.sanding}    quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="installing"&& <QuoteForm prefill={prefill&&prefill.service==="installing"?prefill:null} service="installing" pricing={pricing.installing} quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="combo"     && <QuoteForm prefill={prefill&&prefill.service==="combo"?prefill:null} service="combo"      pricing={pricing.combo}      quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
-        {screen==="painting"  && <QuoteForm prefill={prefill&&prefill.service==="painting"?prefill:null} service="painting"   pricing={pricing.painting}   quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="sanding"   && <QuoteForm draftKey={fromAppt&&prefill&&prefill.service==="sanding"?"appt-"+fromAppt:undefined} prefill={prefill&&prefill.service==="sanding"?prefill:null} service="sanding"    pricing={pricing.sanding}    quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="installing"&& <QuoteForm draftKey={fromAppt&&prefill&&prefill.service==="installing"?"appt-"+fromAppt:undefined} prefill={prefill&&prefill.service==="installing"?prefill:null} service="installing" pricing={pricing.installing} quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="combo"     && <QuoteForm draftKey={fromAppt&&prefill&&prefill.service==="combo"?"appt-"+fromAppt:undefined} prefill={prefill&&prefill.service==="combo"?prefill:null} service="combo"      pricing={pricing.combo}      quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
+        {screen==="painting"  && <QuoteForm draftKey={fromAppt&&prefill&&prefill.service==="painting"?"appt-"+fromAppt:undefined} prefill={prefill&&prefill.service==="painting"?prefill:null} service="painting"   pricing={pricing.painting}   quotes={quotes} onSave={saveQuote} onBack={goBack}/>}
         {screen==="edit"      && editQ && <QuoteForm service={editQ.service} pricing={pricing[editQ.service]} quotes={quotes} onSave={saveQuote} onBack={goBack} editQuote={editQ}/>}
         {screen==="schedule"  && <AppointmentsScreen appts={appts} user={cloud.user} quotes={quotes} onCreateQuote={quoteFromAppointment} onOpenQuote={id=>{setSelId(id);navigate("detail");}} onOpenBooking={()=>navigate("booking")}/>}
         {screen==="booking"   && <BookingSettingsScreen user={cloud.user} company={company} onBack={goBack}/>}
@@ -311,9 +312,9 @@ function HomeScreen({setScreen}) {
   );
 }
 
-function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
+function QuoteFormBody({service,pricing,quotes,onSave,onBack,editQuote,prefill,initial,draftKey,restoredAt,onStartOver}) {
   const p=pricing; const ac=SVC_COLORS[service];
-  const eq=editQuote||prefill||{}; const efd=eq._formData||{};
+  const eq=initial||editQuote||prefill||{}; const efd=eq._formData||{};
   const desk=useIsDesktop();
   const inp = {width:"100%",padding:"11px 12px",background:"#0D1117",border:"1px solid #30363D",borderRadius:10,color:"#E6EDF3",fontSize:14,outline:"none",boxSizing:"border-box"};
   const card = {background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:14};
@@ -348,6 +349,21 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
   // photos
   const [photos,setPhotos]=useState(eq.photos||[]);
   const [sharePhotos,setSharePhotos]=useState(eq.sharePhotos!==undefined?eq.sharePhotos:!!(eq.id&&eq.photos&&eq.photos.length));
+  // on-site measurements (optional): room by room, staircase by staircase, handrail pieces
+  const [measure,setMeasure]=useState(()=>efd.measure&&typeof efd.measure==="object"?efd.measure:{});
+  const mKinds={sqft:"area",instSqft:"area",stairs:"count",instStairs:"count",handrailLf:"sum"};
+  const mSetters={sqft:setSqft,instSqft:setInstSqft,stairs:setStairs,instStairs:setInstStairs,handrailLf:setHandrailLf};
+  const mValues={sqft,instSqft,stairs,instStairs,handrailLf};
+  const mPrev=useRef(null);
+  useEffect(()=>{ // a changed measurement total fills its field; typing in the field yourself still works
+    const tot={}; Object.keys(mKinds).forEach(f=>{tot[f]=mTotal(mKinds[f],measure[f]);});
+    if(mPrev.current) Object.keys(tot).forEach(f=>{ if(tot[f]!==mPrev.current[f]&&tot[f]>0) mSetters[f](String(tot[f])); });
+    mPrev.current=tot;
+  },[measure]);
+  const mUI=(f)=>{ const t=mTotal(mKinds[f],measure[f]); const same=t>0&&mNum(mValues[f])===t; return <>
+    {t>0&&<div style={{fontSize:11,marginTop:-6,marginBottom:8,color:same?"#4ADE80":"#FBBF24"}}>{same?"Filled in from your measurements":<>Your measurements add up to {mFmt(t)} {MEASURE_KINDS[mKinds[f]].unit} · <button onClick={()=>mSetters[f](String(t))} style={{background:"none",border:"none",color:"#F97316",fontWeight:700,padding:0,cursor:"pointer",fontSize:11}}>Use {mFmt(t)}</button></>}</div>}
+    <MeasureList kind={mKinds[f]} rows={measure[f]} onChange={rows=>setMeasure(m=>({...m,[f]:rows}))} ac={ac}/>
+  </>; };
   const compressImage = (file, cb) => {
     const img = new Image();
     img.onload = () => {
@@ -458,6 +474,17 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
     return {items,sub,da,taxAmt,total,deposit:total*(p.deposit_pct/100)};
   },[service,p,sqft,stain,stainSf,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr]);
 
+  const getFormData=()=>({sqft,stain,stainSf,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr,measure});
+  // autosave an unsaved copy on the phone while typing (restored if the app closes before Save)
+  const draftData={customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,sharePhotos,_formData:getFormData()};
+  const draftSnap=JSON.stringify({...draftData,photos:photos.map(x=>x.id)});
+  const draftRef=useRef({snap0:draftSnap,done:false}); draftRef.current.latest={snap:draftSnap,data:draftData};
+  const flushDraft=useCallback(()=>{ const r=draftRef.current; if(r.done||!draftKey||!r.latest) return; if(r.latest.snap===r.snap0&&!restoredAt) return; if(r.latest.snap===r.written) return; if(writeDraftNow(draftKey,r.latest.data)) r.written=r.latest.snap; },[draftKey,restoredAt]);
+  useEffect(()=>{ const t=setTimeout(flushDraft,400); return ()=>clearTimeout(t); },[draftSnap,flushDraft]);
+  useEffect(()=>{ const vis=()=>{ if(document.visibilityState==="hidden") flushDraft(); }; document.addEventListener("visibilitychange",vis); window.addEventListener("pagehide",flushDraft);
+    return ()=>{ document.removeEventListener("visibilitychange",vis); window.removeEventListener("pagehide",flushDraft); flushDraft(); }; },[flushDraft]);
+  const startOver=()=>{ draftRef.current.done=true; onStartOver&&onStartOver(); };
+
   const doSave = () => {
     const e={};
     if(!name.trim())e.name="Required";
@@ -467,7 +494,8 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
     if(service==="combo"&&!instSqft)e.sqft="Required";
     if(service==="painting"&&!wallSqft)e.sqft="Required";
     setErrs(e); if(Object.keys(e).length) return;
-    const _formData={sqft,stain,stainSf,xCoats,xCoatArea,xCoatSqft,stairs,repairs,furniture,moldingLf,handrailLf,carpetOn,carpetSf,instSqft,removeFloor,remSqft,subfloor,moisture,trimFt,transStrips,pattern,instStairs,matIncl,matCost,wallSqft,coats,ceilings,ceilSqft,trimP,trimLf,doors,wins,primer,pxCoats,minPatch,majPatch,discount,applyTax,travelOvr};
+    const _formData=getFormData();
+    draftRef.current.done=true; if(draftKey) clearDraft(draftKey);
     if(editQuote){
       // Editing existing quote — keep id, quoteNumber, status, createdAt
       onSave({...editQuote,customerName:name,customerPhone:phone,customerEmail:email,jobAddress:addr,city,state:st,zip,jobDate,validUntil:valid,notes,photos,sharePhotos,items:calc.items,subtotal:calc.sub,discountAmt:calc.da,taxAmt:calc.taxAmt,total:calc.total,deposit:calc.deposit,_formData});
@@ -483,6 +511,11 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
         <SvcIcon svc={service} size={32}/>
         <div><div style={{fontSize:15,fontWeight:700,color:ac}}>{editQuote?"Edit":"New"} {SVC_NAMES[service]} Quote</div><div style={{fontSize:11,color:"#7D8590"}}>{editQuote?`Editing ${editQuote.quoteNumber}`:"Fill in details to calculate your quote"}</div></div>
       </div>
+      {restoredAt&&<div role="status" style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:"#2A2008",border:"1px solid #B45309",borderRadius:12,marginBottom:14}}>
+        <Icon name="refresh" size={16} color="#FBBF24"/>
+        <div style={{flex:1,fontSize:12,color:"#FDE68A"}}>Picked up where you left off ({draftWhen(restoredAt)}). Nothing was lost.</div>
+        <button onClick={startOver} style={{flex:"none",background:"transparent",border:"1px solid #B45309",color:"#FBBF24",borderRadius:8,padding:"6px 10px",fontSize:12,fontWeight:700,cursor:"pointer"}}>Start over</button>
+      </div>}
 
       <div style={desk?{display:"grid",gridTemplateColumns:"minmax(0,1fr) 380px",gap:24,alignItems:"start"}:undefined}><div>
       <div style={{fontSize:11,fontWeight:700,color:"#7D8590",letterSpacing:"1px",marginBottom:10}}>CUSTOMER & JOB INFO</div>
@@ -509,6 +542,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
       <div style={{...card,borderColor:ac+"44"}}>
         {service==="sanding"&&<>
           <Field label="Total Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={sqft} onChange={e=>setSqft(e.target.value)} placeholder="e.g. 800"/></Field>
+          {mUI("sqft")}
           <Toggle label="Remove Carpet?" value={carpetOn} onChange={setCarpetOn}/>
           {carpetOn&&<Field label="Carpet Sq Ft"><input style={inp} type="number" inputMode="decimal" value={carpetSf} onChange={e=>setCarpetSf(e.target.value)} placeholder="Same as total sq ft"/></Field>}
           <Toggle label="Include Stain?" value={stain} onChange={setStain}/>
@@ -517,6 +551,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
             <Field label="# Stairs"><input style={inp} type="number" value={stairs} onChange={e=>setStairs(e.target.value)} placeholder="0"/></Field>
           </div>
+          {mUI("stairs")}
           {parseInt(xCoats)>0&&<>
             <Field label="Extra Coat Area"><select style={inp} value={xCoatArea} onChange={e=>setXCoatArea(e.target.value)}><option value="whole">Whole House</option><option value="custom">Custom Sq Ft (e.g. Kitchen only)</option></select></Field>
             {xCoatArea==="custom"&&<Field label="Extra Coat Sq Ft"><input style={inp} type="number" inputMode="decimal" value={xCoatSqft} onChange={e=>setXCoatSqft(e.target.value)} placeholder="e.g. 200"/></Field>}
@@ -525,9 +560,11 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
           <Toggle label="Furniture Moving?" value={furniture} onChange={setFurniture}/>
           <Field label="Molding (Lin. Ft.)"><input style={inp} type="number" value={moldingLf} onChange={e=>setMoldingLf(e.target.value)} placeholder="0"/></Field>
           <Field label="Handrail (Lin. Ft.)"><input style={inp} type="number" value={handrailLf} onChange={e=>setHandrailLf(e.target.value)} placeholder="0"/></Field>
+          {mUI("handrailLf")}
         </>}
         {service==="installing"&&<>
           <Field label="Total Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={instSqft} onChange={e=>setInstSqft(e.target.value)} placeholder="e.g. 1200"/></Field>
+          {mUI("instSqft")}
           <Field label="Pattern Style"><select style={inp} value={pattern} onChange={e=>setPattern(e.target.value)}><option value="straight">Straight (Standard)</option><option value="diagonal">Diagonal (+10%)</option><option value="herringbone">Herringbone (+20%)</option></select></Field>
           <Toggle label="Remove Existing Floor?" value={removeFloor} onChange={setRemoveFloor}/>
           {removeFloor&&<Field label="Removal Sq Ft"><input style={inp} type="number" value={remSqft} onChange={e=>setRemSqft(e.target.value)} placeholder="Same as install"/></Field>}
@@ -538,12 +575,14 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
             <Field label="Transition Strips"><input style={inp} type="number" value={transStrips} onChange={e=>setTransStrips(e.target.value)} placeholder="0"/></Field>
           </div>
           <Field label="# Stairs"><input style={inp} type="number" value={instStairs} onChange={e=>setInstStairs(e.target.value)} placeholder="0"/></Field>
+          {mUI("instStairs")}
           <Toggle label="Materials Included?" value={matIncl} onChange={setMatIncl}/>
           {matIncl&&<Field label="Materials Cost ($)"><input style={inp} type="number" value={matCost} onChange={e=>setMatCost(e.target.value)} placeholder="0.00"/></Field>}
         </>}
         {service==="combo"&&<>
           <div style={{fontSize:11,fontWeight:700,color:"#3B82F6",letterSpacing:"0.5px",marginBottom:8}}><Icon name="hammer" size={14} color="#3B82F6" style={{display:"inline",verticalAlign:"middle",marginRight:4}}/> INSTALLATION</div>
           <Field label="Total Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={instSqft} onChange={e=>setInstSqft(e.target.value)} placeholder="e.g. 1200"/></Field>
+          {mUI("instSqft")}
           <Field label="Pattern Style"><select style={inp} value={pattern} onChange={e=>setPattern(e.target.value)}><option value="straight">Straight (Standard)</option><option value="diagonal">Diagonal (+10%)</option><option value="herringbone">Herringbone (+20%)</option></select></Field>
           <Toggle label="Remove Existing Floor?" value={removeFloor} onChange={setRemoveFloor}/>
           {removeFloor&&<Field label="Removal Sq Ft"><input style={inp} type="number" value={remSqft} onChange={e=>setRemSqft(e.target.value)} placeholder="Same as install"/></Field>}
@@ -554,6 +593,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
             <Field label="Transition Strips"><input style={inp} type="number" value={transStrips} onChange={e=>setTransStrips(e.target.value)} placeholder="0"/></Field>
           </div>
           <Field label="# Stairs (Install)"><input style={inp} type="number" value={instStairs} onChange={e=>setInstStairs(e.target.value)} placeholder="0"/></Field>
+          {mUI("instStairs")}
           <Toggle label="Materials Included?" value={matIncl} onChange={setMatIncl}/>
           {matIncl&&<Field label="Materials Cost ($)"><input style={inp} type="number" value={matCost} onChange={e=>setMatCost(e.target.value)} placeholder="0.00"/></Field>}
           <div style={{height:1,background:"#21262D",margin:"16px 0"}}/>
@@ -567,6 +607,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
             <Field label="Extra Coats"><input style={inp} type="number" value={xCoats} onChange={e=>setXCoats(e.target.value)} placeholder="0"/></Field>
             <Field label="# Stairs (Sand)"><input style={inp} type="number" value={stairs} onChange={e=>setStairs(e.target.value)} placeholder="0"/></Field>
           </div>
+          {mUI("stairs")}
           {parseInt(xCoats)>0&&<>
             <Field label="Extra Coat Area"><select style={inp} value={xCoatArea} onChange={e=>setXCoatArea(e.target.value)}><option value="whole">Whole House</option><option value="custom">Custom Sq Ft (e.g. Kitchen only)</option></select></Field>
             {xCoatArea==="custom"&&<Field label="Extra Coat Sq Ft"><input style={inp} type="number" inputMode="decimal" value={xCoatSqft} onChange={e=>setXCoatSqft(e.target.value)} placeholder="e.g. 200"/></Field>}
@@ -575,6 +616,7 @@ function QuoteForm({service,pricing,quotes,onSave,onBack,editQuote,prefill}) {
           <Toggle label="Furniture Moving?" value={furniture} onChange={setFurniture}/>
           <Field label="Molding (Lin. Ft.)"><input style={inp} type="number" value={moldingLf} onChange={e=>setMoldingLf(e.target.value)} placeholder="0"/></Field>
           <Field label="Handrail (Lin. Ft.)"><input style={inp} type="number" value={handrailLf} onChange={e=>setHandrailLf(e.target.value)} placeholder="0"/></Field>
+          {mUI("handrailLf")}
         </>}
         {service==="painting"&&<>
           <Field label="Wall Square Feet *" error={errs.sqft}><input style={{...inp,...(errs.sqft?{borderColor:"#F87171"}:{})}} type="number" inputMode="decimal" value={wallSqft} onChange={e=>setWallSqft(e.target.value)} placeholder="e.g. 1500"/></Field>
@@ -955,6 +997,7 @@ function DetailScreen({quote,onPrint,onShare,onStatus,onDup,onEdit,onUpdateQuote
         <PhotoLightbox photos={quote.photos} index={viewPhoto} onClose={()=>setViewPhoto(null)} onNav={setViewPhoto}/>
       )}
 
+      <MeasureSummary measure={quote._formData&&quote._formData.measure}/>
       </div><div>
       <div style={{background:"#161B22",border:"1px solid #21262D",borderRadius:14,padding:14,marginBottom:12}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
@@ -1871,4 +1914,185 @@ function NotificationsCard({ compact }) {
       {msg && <div style={{ fontSize: 12, color: "#4ADE80", marginTop: 8 }}>{msg}</div>}
     </div>
   );
+}
+
+// ---------- Measuring on site: room by room, staircase by staircase, handrail by handrail (all optional) ----------
+const MEASURE_KINDS = {
+  area: {
+    names: ["Living Room","Family Room","Dining Room","Kitchen","Breakfast Nook","Foyer","Hallway","Master Bedroom","Bedroom 2","Bedroom 3","Bedroom 4","Bedroom 5","Guest Room","Office","Bonus Room","Den","Sunroom","Closet","Walk-in Closet","Laundry Room","Bathroom","Mudroom","Landing","Basement"],
+    start: "Measure room by room", add: "Add room", unit: "sq ft", one: "room", many: "rooms",
+  },
+  count: {
+    names: ["Main Stairs","Basement Stairs","Back Stairs","Attic Stairs","Porch Steps","Landing Steps"],
+    start: "Count steps by staircase", add: "Add staircase", unit: "steps", one: "staircase", many: "staircases",
+  },
+  sum: { names: [], start: "Add up handrail pieces (10 + 10 + 15…)", add: "Add piece", unit: "ft", one: "piece", many: "pieces" },
+};
+const OTHER_NAME = "__other";
+const mNum = v => { const n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isFinite(n) && n > 0 ? n : 0; };
+const mVal = (kind, r) => kind === "area" ? mNum(r.a) * mNum(r.b) : kind === "count" ? Math.round(mNum(r.a)) : mNum(r.a); // "sum": one handrail piece
+const mTotal = (kind, rows) => { const s = (rows || []).reduce((t, r) => t + mVal(kind, r), 0); return kind === "count" ? s : Math.ceil(Math.round(s * 100) / 100 - 1e-9); };
+const mFmt = n => { const r = Math.round(n * 100) / 100; return r.toLocaleString("en-US", { maximumFractionDigits: 2 }); };
+const mName = r => r.name === OTHER_NAME ? (r.custom || "").trim() || "Other" : r.name;
+function mNextName(kind, rows) {
+  const used = new Set((rows || []).map(r => r.name));
+  const free = MEASURE_KINDS[kind].names.find(n => !used.has(n));
+  if (free) return free;
+  if (kind === "area") { let i = 6; while (used.has("Bedroom " + i)) i++; return "Bedroom " + i; }
+  return OTHER_NAME;
+}
+function MeasureList({ kind, rows, onChange, ac }) {
+  const K = MEASURE_KINDS[kind];
+  const list = rows || [];
+  const [confirmDel, setConfirmDel] = useState(null);
+  const firstInput = useRef({});
+  const [focusId, setFocusId] = useState(null);
+  useEffect(() => { if (focusId && firstInput.current[focusId]) { firstInput.current[focusId].focus(); setFocusId(null); } }, [focusId, list.length]);
+  useEffect(() => { if (!confirmDel) return; const t = setTimeout(() => setConfirmDel(null), 3500); return () => clearTimeout(t); }, [confirmDel]);
+  const add = () => { const id = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); onChange([...list, { id, name: mNextName(kind, list), custom: "", a: "", b: "" }]); setFocusId(id); };
+  const upd = (id, patch) => onChange(list.map(r => r.id === id ? { ...r, ...patch } : r));
+  const del = id => { onChange(list.filter(r => r.id !== id)); setConfirmDel(null); };
+  const total = mTotal(kind, list);
+  const box = { background: "#0D1117", border: "1px solid #30363D", borderRadius: 10, color: "#E6EDF3", outline: "none", boxSizing: "border-box" };
+  const numIn = { ...box, width: "100%", minWidth: 0, padding: "10px 6px", fontSize: 20, fontWeight: 700, textAlign: "center" };
+  const sym = { fontSize: 18, fontWeight: 700, color: "#7D8590", flex: "none" };
+  if (kind === "sum" && list.length) {
+    const onBlurPiece = (r) => { if (!mNum(r.a) && list.length > 1) onChange(list.filter(x => x.id !== r.id)); };
+    return (
+      <div style={{ marginBottom: 12, marginTop: -2, padding: 10, borderRadius: 12, background: "#0D111788", border: `1px solid ${ac}33` }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          {list.map((r, i) => (
+            <span key={r.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {i > 0 && <span style={sym}>+</span>}
+              <input type="text" inputMode="decimal" value={r.a || ""} placeholder="0" aria-label={"Handrail piece " + (i + 1) + " in feet"}
+                ref={el => { firstInput.current[r.id] = el; }} onFocus={e => e.target.select()} onBlur={() => onBlurPiece(r)}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === "+") { e.preventDefault(); add(); } }}
+                onChange={e => upd(r.id, { a: e.target.value.replace(/[^0-9.,]/g, "") })} style={{ ...numIn, width: 62, padding: "8px 4px" }} />
+            </span>
+          ))}
+          <span style={sym}>+</span>
+          <button onClick={add} aria-label="Add another handrail piece" style={{ width: 44, height: 44, borderRadius: 10, border: `1px dashed ${ac}`, background: "transparent", color: ac, fontSize: 22, fontWeight: 700, cursor: "pointer", lineHeight: 1 }}>+</button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 10, marginTop: 8, borderTop: "1px solid #21262D" }}>
+          {confirmDel === "__all"
+            ? <button onClick={() => { onChange([]); setConfirmDel(null); }} style={{ background: "#7F1D1D", border: "1px solid #DC2626", color: "#FCA5A5", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: "6px 10px" }}>Clear all pieces?</button>
+            : <button onClick={() => setConfirmDel("__all")} style={{ background: "transparent", border: "none", color: "#7D8590", fontSize: 12, cursor: "pointer", padding: 4 }}>Clear</button>}
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: "#7D8590", letterSpacing: "0.5px" }}>TOTAL · {list.filter(r => mNum(r.a)).length} {list.filter(r => mNum(r.a)).length === 1 ? K.one : K.many}</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: "#fff" }}>= {mFmt(total)} <span style={{ fontSize: 12, color: "#7D8590", fontWeight: 600 }}>{K.unit}</span></div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!list.length) return (
+    <button onClick={add} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "10px 12px", marginBottom: 10, marginTop: -2, background: "transparent", border: `1px dashed ${ac}66`, borderRadius: 10, color: ac, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+      <Icon name="ruler" size={16} color={ac} /> {K.start} <span style={{ color: "#7D8590", fontWeight: 400 }}>(optional)</span>
+    </button>
+  );
+  const delBtn = r => confirmDel === r.id
+    ? <button onClick={() => del(r.id)} style={{ flex: "none", background: "#7F1D1D", border: "1px solid #DC2626", color: "#FCA5A5", borderRadius: 8, padding: "0 10px", height: 40, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Remove</button>
+    : <button onClick={() => setConfirmDel(r.id)} aria-label={"Remove " + mName(r)} style={{ flex: "none", width: 40, height: 40, background: "transparent", border: "1px solid #30363D", borderRadius: 8, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="trash" size={16} color="#7D8590" /></button>;
+  const namePick = r => (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+      <select value={r.name} onChange={e => upd(r.id, { name: e.target.value })} aria-label={"Name of this " + K.one}
+        style={{ ...box, width: "100%", padding: "10px 10px", fontSize: 16, fontWeight: 600, appearance: "auto" }}>
+        {K.names.map(n => <option key={n} value={n}>{n}</option>)}
+        {!K.names.includes(r.name) && r.name !== OTHER_NAME && <option value={r.name}>{r.name}</option>}
+        <option value={OTHER_NAME}>Other (type a name)</option>
+      </select>
+      {r.name === OTHER_NAME && <input value={r.custom || ""} onChange={e => upd(r.id, { custom: e.target.value })} placeholder="Name, e.g. Upstairs hall" maxLength={40} style={{ ...box, width: "100%", padding: "9px 10px", fontSize: 16 }} />}
+    </div>
+  );
+  return (
+    <div style={{ marginBottom: 12, marginTop: -2, padding: 10, borderRadius: 12, background: "#0D111788", border: `1px solid ${ac}33` }}>
+      {list.map(r => {
+        const v = mVal(kind, r);
+        const numProps = (field, label, ref) => ({ type: "text", inputMode: "decimal", value: r[field] || "", "aria-label": label, ref, onFocus: e => e.target.select(),
+          onChange: e => upd(r.id, { [field]: e.target.value.replace(/[^0-9.,]/g, "") }), style: numIn });
+        return (
+          <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid #21262D" }}>
+            {kind === "area" ? <>
+              <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>{namePick(r)}{delBtn(r)}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...numProps("a", mName(r) + " length in feet", el => { firstInput.current[r.id] = el; })} placeholder="L" /></div>
+                <span style={sym}>×</span>
+                <div style={{ flex: "1 1 0", minWidth: 0 }}><input {...numProps("b", mName(r) + " width in feet")} placeholder="W" /></div>
+                <span style={sym}>=</span>
+                <div style={{ flex: "1.15 1 0", minWidth: 0, textAlign: "center", fontSize: 20, fontWeight: 800, color: v > 0 ? ac : "#484F58" }}>{v > 0 ? mFmt(v) : "0"}<div style={{ fontSize: 10, fontWeight: 600, color: "#7D8590" }}>sq ft</div></div>
+              </div>
+            </> : (
+              <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                {namePick(r)}
+                <div style={{ width: 74, flex: "none" }}><input {...numProps("a", mName(r) + (kind === "count" ? " number of steps" : " handrail length in feet"), el => { firstInput.current[r.id] = el; })} placeholder="0" inputMode={kind === "count" ? "numeric" : "decimal"} style={{ ...numIn, padding: "7px 4px" }} /></div>
+                <span style={{ ...sym, fontSize: 13, alignSelf: "center", width: 36 }}>{K.unit}</span>
+                {delBtn(r)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 10 }}>
+        <button onClick={add} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 12px", background: ac + "1A", border: `1px solid ${ac}55`, borderRadius: 10, color: ac, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>+ {K.add}</button>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#7D8590", letterSpacing: "0.5px" }}>TOTAL · {list.length} {list.length === 1 ? K.one : K.many}</div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: "#fff" }}>{mFmt(total)} <span style={{ fontSize: 12, color: "#7D8590", fontWeight: 600 }}>{K.unit}</span></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+function MeasureSummary({ measure }) {
+  const groups = [["sqft", "area", "Rooms"], ["instSqft", "area", "Rooms"], ["stairs", "count", "Stairs"], ["instStairs", "count", "Stairs (install)"], ["handrailLf", "sum", "Handrails"]]
+    .filter(([f, k]) => (measure && measure[f] || []).some(r => mVal(k, r) > 0));
+  if (!groups.length) return null;
+  return (
+    <div style={{ background: "#161B22", border: "1px solid #21262D", borderRadius: 14, padding: 14, marginBottom: 12 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "#7D8590", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Measurements</div>
+      {groups.map(([f, k, title]) => (
+        <div key={f} style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: "#7D8590", marginBottom: 2 }}>{title}</div>
+          {k === "sum" ? <div style={{ fontSize: 13, padding: "3px 0", color: "#E6EDF3" }}>{measure[f].filter(r => mVal(k, r) > 0).map(r => mFmt(mNum(r.a))).join(" + ")}</div>
+          : measure[f].filter(r => mVal(k, r) > 0).map(r => (
+            <div key={r.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0", color: "#E6EDF3" }}>
+              <span>{mName(r)}{k === "area" && <span style={{ color: "#7D8590" }}> · {mFmt(mNum(r.a))} × {mFmt(mNum(r.b))}</span>}</span>
+              <span style={{ fontWeight: 600 }}>{mFmt(mVal(k, r))} {MEASURE_KINDS[k].unit}</span>
+            </div>
+          ))}
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "4px 0", borderTop: "1px solid #21262D", fontWeight: 700, color: "#fff" }}><span>Total</span><span>{mFmt(mTotal(k, measure[f]))} {MEASURE_KINDS[k].unit}</span></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------- Unsaved quote drafts: saved on the phone while you type, so nothing is lost if the app closes ----------
+const DRAFT_PREFIX = "cqp_draft:";
+const DRAFT_MAX_AGE = 14 * 24 * 3600 * 1000;
+function readDraft(key) { try { const d = JSON.parse(localStorage.getItem(DRAFT_PREFIX + key) || "null"); return d && d.data && Date.now() - d.savedAt < DRAFT_MAX_AGE ? d : null; } catch (e) { return null; } }
+function clearDraft(key) { try { localStorage.removeItem(DRAFT_PREFIX + key); } catch (e) {} }
+function pruneDrafts() {
+  try { Object.keys(localStorage).filter(k => k.startsWith(DRAFT_PREFIX)).forEach(k => { let d = null; try { d = JSON.parse(localStorage.getItem(k)); } catch (e) {} if (!d || !d.savedAt || Date.now() - d.savedAt > DRAFT_MAX_AGE) localStorage.removeItem(k); }); } catch (e) {}
+}
+function writeDraftNow(key, data) {
+  const k = DRAFT_PREFIX + key;
+  try { localStorage.setItem(k, JSON.stringify({ savedAt: Date.now(), data })); return true; }
+  catch (e) { try { localStorage.setItem(k, JSON.stringify({ savedAt: Date.now(), data: { ...data, photos: [] }, photosDropped: true })); return true; } catch (e2) { return false; } }
+}
+function draftWhen(ts) {
+  const d = new Date(ts); const today = new Date();
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return "today at " + time;
+  const y = new Date(today); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "yesterday at " + time;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " at " + time;
+}
+function QuoteForm(props) {
+  const key = props.draftKey || (props.editQuote ? "edit-" + props.editQuote.id : "new-" + props.service);
+  const [st, setSt] = useState(() => { pruneDrafts(); return { gen: 0, draft: readDraft(key) }; });
+  const d = st.draft;
+  const base = props.editQuote || props.prefill || {};
+  const initial = d ? { ...base, ...d.data, _formData: { ...(base._formData || {}), ...(d.data._formData || {}) } } : null;
+  const startOver = () => { clearDraft(key); setSt(s => ({ gen: s.gen + 1, draft: null })); };
+  return <QuoteFormBody key={st.gen} {...props} draftKey={key} initial={initial} restoredAt={d ? d.savedAt : null} onStartOver={startOver} />;
 }

@@ -399,7 +399,7 @@ export function useCloudSync(app) {
   function resetLocalData() {
     const a = ref.current; const fresh = FRESH();
     Object.keys(S).forEach(k => delete S[k]); Object.assign(S, fresh); saveS();
-    ls.del("cqp_last_sync"); ls.del("cqp_appts"); storedPhotos.clear(); photoClear().catch(() => {});
+    ls.del("cqp_last_sync"); ls.del("cqp_appts"); try { Object.keys(localStorage).filter(k => k.startsWith("cqp_draft:")).forEach(k => localStorage.removeItem(k)); } catch (e) {} storedPhotos.clear(); photoClear().catch(() => {});
     const p = a.mergePricing({}); const c = { ...a.emptyCompany };
     remoteObjs.current.add(p); remoteObjs.current.add(c); prevProfile.current = { p, c }; prevQuotes.current = [];
     a.setQuotes([]); a.setPricing(p); a.setCompany(c);
