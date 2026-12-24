@@ -1850,7 +1850,7 @@ function BookingSettingsScreen({ user, company, onBack }) {
           <div style={{ fontSize: 13, color: "#C9D1D9" }}>Show every booked visit in your phone's calendar. Do this once on each device; new visits appear on their own.</div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <a href={calUrl} style={{ ...chipBtn, textDecoration: "none" }}><Icon name="calendar" size={14} color="#E6EDF3" /> Add to Calendar</a>
-            <button onClick={async () => { try { await navigator.clipboard.writeText(calUrl.replace(/^webcal:/, "https:")); setMsg("Calendar link copied. In Google Calendar use Other calendars › From URL."); } catch (e) {} }} style={chipBtn}><Icon name="copy" size={14} color="#E6EDF3" /> Copy link</button>
+            <button onClick={async () => { try { await navigator.clipboard.writeText(calUrl.replace(/^webcal:/, "https:")); setMsg("Calendar link copied. Paste it where your calendar app subscribes by URL (TickTick, Google Calendar…)."); } catch (e) {} }} style={chipBtn}><Icon name="copy" size={14} color="#E6EDF3" /> Copy link</button>
           </div>
           <div style={{ fontSize: 11, color: "#7D8590", marginTop: 8 }}>Keep this link private: anyone with it can see your visits.</div>
         </div>
