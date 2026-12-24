@@ -159,6 +159,10 @@ export default function App() {
     const sw="serviceWorker" in navigator?navigator.serviceWorker:null; if(sw) sw.addEventListener("message",onMsg);
     return ()=>{ window.removeEventListener("hashchange",fromHash); if(sw) sw.removeEventListener("message",onMsg); };
   },[]);
+  useEffect(()=>{ // tapping a number box that shows 0 selects the 0, so typing replaces it (no more "014")
+    const h=e=>{ const el=e.target; if(el&&el.tagName==="INPUT"&&(el.type==="number"||el.inputMode==="decimal"||el.inputMode==="numeric")&&el.value!==""&&/^0*\.?0*$/.test(el.value)) selectAll(el); };
+    document.addEventListener("focusin",h); return ()=>document.removeEventListener("focusin",h);
+  },[]);
   useEffect(()=>{ try{ const r=appts.unseen>0?(navigator.setAppBadge&&navigator.setAppBadge(appts.unseen)):(navigator.clearAppBadge&&navigator.clearAppBadge()); if(r&&r.catch) r.catch(()=>{}); }catch(e){} },[appts.unseen]);
   const goBack = () => {
     if(screen==="detail") { navigate("quotes"); return; }
@@ -1400,7 +1404,7 @@ function SettingsScreen({pricing,setPricing,company,setCompany,cloud,onOpenBooki
         {FIELDS[tab].map(([key,label,unit])=>(
           <div key={key} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"11px 0",borderBottom:"1px solid #21262D44"}}>
             <div style={{fontSize:13,color:"#E6EDF3"}}>{label} <span style={{fontSize:11,color:"#7D8590"}}>{unit}</span></div>
-            <input style={inp} type="number" inputMode="decimal" value={local[tab][key]} onChange={e=>upd(tab,key,e.target.value)}/>
+            <PriceInput style={inp} value={local[tab][key]} onChange={v=>upd(tab,key,v)} label={label}/>
           </div>
         ))}
       </div>
@@ -2114,4 +2118,16 @@ function QuoteForm(props) {
   const initial = d ? { ...base, ...d.data, _formData: { ...(base._formData || {}), ...(d.data._formData || {}) } } : null;
   const startOver = () => { clearDraft(key); setSt(s => ({ gen: s.gen + 1, draft: null })); };
   return <QuoteFormBody key={st.gen} {...props} draftKey={key} initial={initial} restoredAt={d ? d.savedAt : null} onStartOver={startOver} />;
+}
+
+// Price box: while you type it holds exactly what you typed (empty is fine), and tapping it selects the old
+// price so the new number replaces it instead of ending up as "01". Leaving an empty box saves 0.
+const selectAll = el => setTimeout(() => { try { el.setSelectionRange(0, el.value.length); } catch (e) { try { el.select(); } catch (e2) {} } }, 0);
+function PriceInput({ value, onChange, style, label }) {
+  const [txt, setTxt] = useState(null);
+  const shown = txt !== null ? txt : String(value == null ? 0 : value);
+  return <input style={style} type="text" inputMode="decimal" aria-label={label} value={shown}
+    onFocus={e => { setTxt(String(value == null ? 0 : value)); selectAll(e.target); }}
+    onChange={e => { let t = e.target.value.replace(",", ".").replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1").replace(/^0+(?=\d)/, ""); setTxt(t); onChange(t); }}
+    onBlur={() => setTxt(null)} />;
 }
